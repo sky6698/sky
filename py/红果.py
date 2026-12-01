@@ -7016,8 +7016,12 @@ def _search_api(key: str, page: int = 1) -> dict:
 
     def _once():
         try:
+            # v0.16.24: 搜索接口拒绝缩写浏览器 UA(403 search_rejected)，必须用完整客户端 UA(VIDEO_UA)。
             r = _hg_session().get(SITE + "/api/search/result", params=params, timeout=8,
-                                  headers={"Accept": "application/json, text/plain, */*"})
+                                  headers={"User-Agent": APP_UA,
+                                           "Accept": "application/json, text/plain, */*",
+                                           "Accept-Language": "zh-CN,zh;q=0.9",
+                                           "Referer": SITE + "/"})
             if r.status_code != 200:
                 return None
             return r.json()
