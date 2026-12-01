@@ -9301,8 +9301,9 @@ def _search_api(keyword, page=1):
     except (TypeError, ValueError):
         page = 1
     url = "%s%s?%s" % (SITE, SEARCH_API, urlencode({"query": kw, "page": page}))
+    # v0.16.24: 搜索接口拒绝缩写浏览器 UA(403 search_rejected)，必须用完整客户端 UA(VIDEO_UA)。
     headers = {
-        "User-Agent": UA,
+        "User-Agent": APP_UA,
         "Accept": "application/json, text/plain, */*",
         "Accept-Language": "zh-CN,zh;q=0.9",
         "Referer": SITE + "/search/" + quote(kw, safe=""),
