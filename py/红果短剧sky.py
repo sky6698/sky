@@ -9422,6 +9422,10 @@ def _api_get(path, params, config):
 
 
 
+_DIR_CACHE = {}
+_DIR_TTL = 600
+
+
 def _directory_episodes(sid, expected=0, config=None):
     """官网详情只给 3 个试看 ID 时，用 App 匿名签名从目录接口取完整分集。
 
@@ -9431,6 +9435,9 @@ def _directory_episodes(sid, expected=0, config=None):
     sid = _text(sid)
     if not sid.isdigit():
         return []
+    _hit = _DIR_CACHE.get(sid)
+    if _hit and time.time() - _hit[0] < _DIR_TTL:
+        return _hit[1]
     try:
         expected = int(expected or 0)
     except (TypeError, ValueError):
@@ -9451,6 +9458,7 @@ def _directory_episodes(sid, expected=0, config=None):
             return []
         if expected and len(ids) < expected:
             return []
+        _DIR_CACHE[sid] = (time.time(), ids)
         return ids
     except Exception:
         return []
