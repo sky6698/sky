@@ -5882,15 +5882,26 @@ def _dir_devices():
     return devices
 
 
+_DIR_CACHE = {}
+_DIR_TTL = 600
+
+
 def _directory_episodes(sid, expected=0):
     """官网详情只给 3 个试看 ID 时，用 App 匿名签名从目录接口取完整分集。
 
     对齐 hongguoTV v0.16.24 EpisodeDirectory：GET /reading/bookapi/directory/all_items/v/，
     code=0 + item_data_list 全数字无重复，数量不少于期望值。失败返回空列表，调用方保持原数据。
     """
+    # 后台预热线程禁止发补全请求：首页/分类会并发预热 6 个剧，
+    # 每个剧的分季探测又是 12 路线程池，叠加 10s 超时会把软件线程池撑满卡死。
+    if threading.current_thread().name == "hg-prefetch":
+        return []
     sid = _text(sid)
     if not sid.isdigit():
         return []
+    _hit = _DIR_CACHE.get(sid)
+    if _hit and time.time() - _hit[0] < _DIR_TTL:
+        return _hit[1]
     try:
         expected = int(expected or 0)
     except (TypeError, ValueError):
@@ -5917,7 +5928,7 @@ def _directory_episodes(sid, expected=0):
             _HG_API_HOST + "/reading/bookapi/directory/all_items/v/", params, devices, None, headers)
         sess = requests.Session()
         sess.trust_env = False
-        resp = sess.get(signed_url, headers=signed_headers, timeout=10)
+        resp = sess.get(signed_url, headers=signed_headers, timeout=3)
         j = _json_response(resp)
         try:
             _code = int(j.get("code", j.get("Code", -1)))
@@ -5932,6 +5943,7 @@ def _directory_episodes(sid, expected=0):
             return []
         if expected and len(ids) < expected:
             return []
+        _DIR_CACHE[sid] = (time.time(), ids)
         return ids
     except Exception:
         return []
