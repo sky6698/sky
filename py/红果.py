@@ -5857,6 +5857,86 @@ def _device_config(config: Mapping[str, Any]) -> dict[str, str]:
         "ua": APP_UA,
     }
 
+
+def _dir_devices():
+    """目录接口用的完整匿名设备身份（不登录、不消耗取流额度）。"""
+    dev = {"device_id": "", "install_id": ""}
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hongguo_device.json")
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        dev["device_id"] = _text(data.get("device_id"))
+        dev["install_id"] = _text(data.get("install_id") or data.get("iid"))
+    except Exception:
+        pass
+    if not dev["device_id"].isdigit():
+        dev["device_id"] = "1349686750951279768"
+    if not dev["install_id"].isdigit():
+        dev["install_id"] = "1523130344896607188"
+    devices = dict(dev)
+    devices.update({
+        "device_brand": "Redmi", "device_model": "25053RT47C", "device_type": "25053RT47C",
+        "device_manufacturer": "Xiaomi", "os_version": "16", "version_name": "7.1.3.32",
+        "ua": APP_UA,
+    })
+    return devices
+
+
+def _directory_episodes(sid, expected=0):
+    """官网详情只给 3 个试看 ID 时，用 App 匿名签名从目录接口取完整分集。
+
+    对齐 hongguoTV v0.16.24 EpisodeDirectory：GET /reading/bookapi/directory/all_items/v/，
+    code=0 + item_data_list 全数字无重复，数量不少于期望值。失败返回空列表，调用方保持原数据。
+    """
+    sid = _text(sid)
+    if not sid.isdigit():
+        return []
+    try:
+        expected = int(expected or 0)
+    except (TypeError, ValueError):
+        expected = 0
+    devices = _dir_devices()
+    params = {
+        "iid": devices["install_id"], "device_id": devices["device_id"], "ac": "wifi",
+        "channel": "update_64", "aid": "8662", "app_name": "novelread",
+        "version_code": "71332", "version_name": "7.1.3.32", "device_platform": "android",
+        "os": "android", "ssmix": "a", "device_type": "25053RT47C", "device_brand": "Redmi",
+        "language": "zh", "os_api": "36", "os_version": "16", "manifest_version_code": "71332",
+        "resolution": "1280*2772", "dpi": "520", "update_version_code": "71332",
+        "host_abi": "arm64-v8a", "dragon_device_type": "phone", "pv_player": "71332",
+        "compliance_status": "0", "need_personal_recommend": "1", "player_so_load": "1",
+        "is_android_pad_screen": "0",
+        "book_id": sid, "need_version": "true",
+    }
+    headers = {
+        "User-Agent": APP_UA, "Accept": "application/json; charset=utf-8,application/x-protobuf",
+        "sdk-version": "2", "x-ss-req-ticket": str(int(time.time() * 1000)),
+    }
+    try:
+        signed_headers, signed_url = _core_sixgod(
+            _HG_API_HOST + "/reading/bookapi/directory/all_items/v/", params, devices, None, headers)
+        sess = requests.Session()
+        sess.trust_env = False
+        resp = sess.get(signed_url, headers=signed_headers, timeout=10)
+        j = _json_response(resp)
+        try:
+            _code = int(j.get("code", j.get("Code", -1)))
+        except (TypeError, ValueError):
+            _code = -1
+        if _code != 0:
+            return []
+        data = j.get("data") or {}
+        rows = data.get("item_data_list") or []
+        ids = [_text(x.get("item_id")) for x in rows if isinstance(x, dict)]
+        if not ids or not all(x.isdigit() for x in ids) or len(set(ids)) != len(ids):
+            return []
+        if expected and len(ids) < expected:
+            return []
+        return ids
+    except Exception:
+        return []
+
+
 def _hiker_query(params: Mapping[str, Any]) -> str:
     """海阔视界 hgPhxQuery() 的等价实现：原样拼接，不做 URL 编码（resolution 里的 * 保留字面）。"""
     parts = []
@@ -6527,7 +6607,20 @@ def _hg_fetch_sd(sid, timeout=8):
             return {}
         j = _router_data(r.text)
         p = ((j.get(u"loaderData") or {}).get(u"detail_page") or {}) if isinstance(j, dict) else {}
-        return p.get(u"seriesDetail") or {}
+        sd = p.get(u"seriesDetail") or {}
+        # 2026-11-27 起官网详情只给 3 个混淆试看 ID（episode_cnt 仍是全量），
+        # 对齐 v0.16.24 EpisodeDirectory：集数不足时用 App 匿名签名取完整目录。
+        try:
+            cnt = int(sd.get("episode_cnt") or 0)
+            have = [str(x) for x in (sd.get("vid_list") or [])]
+            if cnt and len(have) < cnt:
+                full = _directory_episodes(sid, cnt)
+                if full and len(full) > len(have):
+                    sd = dict(sd)
+                    sd["vid_list"] = full
+        except Exception:
+            pass
+        return sd
     except Exception:
         return {}
 
