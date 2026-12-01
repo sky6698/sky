@@ -10684,7 +10684,10 @@ class Spider(Spider):
             marked = [(title, vid) for title, vid in pairs]
             # 线路栏显示清晰度（1·1080P / 2·720P / …），每档一条线路。
             # 详情页绝不预取：一次取流就带回全部档位，真正请求只在播放那一刻发生。
-            play_from, play_url = _build_play(marked, _quality_lines() if marked else [])
+            # 大剧集(>200集)用单线路 tiers=None：一次取流由 playerContent 给出多档 url 数组，
+            # 避免 档位×集数 撑爆壳导致详情页卡死（如"灵葫仙缘"1000集×7档）。
+            _tiers = _quality_lines() if marked and len(marked) <= 200 else (None if marked else [])
+            play_from, play_url = _build_play(marked, _tiers)
             remarks = meta.get("remarks") or ""
             intro = meta.get("intro") or ""
             notes = []
@@ -10733,7 +10736,10 @@ class Spider(Spider):
         _remember_series(sid, order)
         marked = [(title, vid) for title, vid in pairs]
         # 线路栏显示清晰度（与 App 直连分支一致），不再分季
-        play_from, play_url = _build_play(marked, _quality_lines() if marked else [])
+        # 大剧集(>200集)用单线路 tiers=None：一次取流由 playerContent 给出多档 url 数组，
+        # 避免 档位×集数 撑爆壳导致详情页卡死（如"灵葫仙缘"1000集×7档）。
+        _tiers = _quality_lines() if marked and len(marked) <= 200 else (None if marked else [])
+        play_from, play_url = _build_play(marked, _tiers)
         remarks = str(s.get("episode_right_text") or "")
         return {"list": [{"vod_id": sid, "vod_name": str(s.get("series_name") or ""), "vod_pic": str(s.get("series_cover") or ""), "vod_year": "", "vod_area": "", "vod_director": "", "vod_actor": ",".join(actors), "vod_content": str(s.get("series_intro") or ""), "vod_remarks": remarks, "vod_play_from": play_from, "vod_play_url": play_url}]}
 
