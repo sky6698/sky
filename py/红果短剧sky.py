@@ -9421,6 +9421,41 @@ def _api_get(path, params, config):
     return _json_response(response)
 
 
+
+def _directory_episodes(sid, expected=0, config=None):
+    """官网详情只给 3 个试看 ID 时，用 App 匿名签名从目录接口取完整分集。
+
+    对齐 hongguoTV v0.16.24 EpisodeDirectory：GET /reading/bookapi/directory/all_items/v/，
+    code=0 + item_data_list 全数字无重复，数量不少于期望值。失败返回空列表。
+    """
+    sid = _text(sid)
+    if not sid.isdigit():
+        return []
+    try:
+        expected = int(expected or 0)
+    except (TypeError, ValueError):
+        expected = 0
+    try:
+        j = _api_get("/reading/bookapi/directory/all_items/v/",
+                     {"book_id": sid, "need_version": "true"}, config or {})
+        try:
+            _code = int(j.get("code", j.get("Code", -1)))
+        except (TypeError, ValueError):
+            _code = -1
+        if _code != 0:
+            return []
+        data = j.get("data") or {}
+        rows = data.get("item_data_list") or []
+        ids = [_text(x.get("item_id")) for x in rows if isinstance(x, dict)]
+        if not ids or not all(x.isdigit() for x in ids) or len(set(ids)) != len(ids):
+            return []
+        if expected and len(ids) < expected:
+            return []
+        return ids
+    except Exception:
+        return []
+
+
 def _app_category_list(genre, page, config, sort=None, gender=None,
                        theme=None, epoch=None, role=None, online_time=None):
     """App 分类列表 (genre: short_play/comic_series/ai_series)。
@@ -10661,6 +10696,16 @@ class Spider(Spider):
         p = ((_data(SITE + "/detail?series_id=" + quote(sid, safe="")).get("loaderData") or {}).get("detail_page") or {})
         s = p.get("seriesDetail") or {}
         vids = s.get("vid_list") or []
+        # 2026-11-27 起官网详情只给 3 个混淆试看 ID（episode_cnt 仍是全量），
+        # 对齐 v0.16.24 EpisodeDirectory：集数不足时用 App 匿名签名取完整目录。
+        try:
+            cnt = int(s.get("episode_cnt") or 0)
+            if cnt and len(vids) < cnt:
+                full = _directory_episodes(sid, cnt, config)
+                if full and len(full) > len(vids):
+                    vids = full
+        except Exception:
+            pass
         actors = [str(x.get("nickname")) for x in (s.get("celebrities") or []) if isinstance(x, dict) and x.get("nickname")]
         # 官网详情同样带 series 级 content_type，逐集记进表里，别让播放退化成 1
         try:
