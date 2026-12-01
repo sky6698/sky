@@ -8226,14 +8226,23 @@ class Spider(_BaseSpider):
                 play_from.append(label)
                 play_url.append(eps)
         if not play_from:
-            # 单季：沿用模板五档画质线路，原样不动
-            for q, line_name in _HG_QUALITY_LINES:
+            # 单季：大剧集(>200集)只出一条线路，避免 画质档位×集数 撑爆壳导致详情页卡死。
+            # 用小包场景(100~180集)继续给多档画质；超长剧(如1000集)收敛为单条超清线路。
+            if len(vids) > 200:
                 eps = "#".join(
-                    "%d%s%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, q, "", str(v))
+                    "%d%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, "1080", str(v))
                     for i, v in enumerate(vids)
                 )
-                play_from.append(line_name)
+                play_from.append(u"超清")
                 play_url.append(eps)
+            else:
+                for q, line_name in _HG_QUALITY_LINES:
+                    eps = "#".join(
+                        "%d%s%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, q, "", str(v))
+                        for i, v in enumerate(vids)
+                    )
+                    play_from.append(line_name)
+                    play_url.append(eps)
         # 弹幕映射补齐：详情命中磁盘缓存时，上面登记 vid 的那段会被跳过，
         # 导致 playerContent 里算不出 sid、弹幕字段直接消失。这里按最终播放列表补一遍。
         try:
