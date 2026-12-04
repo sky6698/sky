@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-天堂视频 TVBox spider —— 按「潇洒订阅源」里 csp_AppDrama 的真实协议重写
+
 
 协议来源：订阅 spider jar（classes.dex）中 com.github.catvod.spider.AppDrama
 以及其 proto 模型（DramaDetail / DramaVideo / SecureRequest / ApiResult）的反编译结果。
@@ -24,6 +24,8 @@
   * AES / RSA 全部为纯 Python 实现，不依赖 pycryptodome，任何 TVBox 内核都能直接跑。
 """
 
+import io
+import os
 import base64
 import json
 import random
@@ -43,34 +45,59 @@ except Exception:
 HOST = 'http://122.228.193.199:30399'
 _SITE_URL = 'https://dyttandroid04-1372779881.cos.ap-shanghai.myqcloud.com/app_dyttandroid.txt'
 
-# ---- 站点动态域名（config.json 的 site 地址，2026-11-25 修复）----
+# ---- 站点动态域名：磁盘缓存 + 后台刷新，避免每次 init 阻塞 ----
 _SITE_DOMAIN_CACHE = {}
+_SITE_DOMAIN_FILE = os.path.join(os.environ.get('TEMP', '/tmp'), 'tvbox_site_domain_cache.json')
 
 def _site_domain(url, fallback):
-    """拉取订阅 site 配置里的 domain；失败/未开启则回退内置 host。缓存 30 分钟。"""
+    """优先读磁盘缓存(24h)立即返回，配置刷新放后台线程；无缓存时同步拉取但仅 2s 超时。"""
+    import threading as _th
+    now = time.time()
+    hit = _SITE_DOMAIN_CACHE.get(url)
+    if hit and now - hit[0] < 1800:
+        return hit[1]
+    disk = {}
     try:
-        now = time.time()
-        hit = _SITE_DOMAIN_CACHE.get(url)
-        if hit and now - hit[0] < 1800:
-            return hit[1]
-        try:
-            import ssl as _sslmod
-            _ctx = _sslmod._create_unverified_context()
-        except Exception:
-            _ctx = None
-        _req = urllib.request.Request(url, headers={'User-Agent': 'okhttp/3.12.1'})
-        _raw = urllib.request.urlopen(_req, timeout=8, context=_ctx).read()
-        _obj = json.loads(_raw.decode('utf-8', 'ignore'))
-        _dom = str(_obj.get('domain') or '').strip()
-        if _dom and _obj.get('enabled', True):
-            if '://' not in _dom:
-                _dom = 'http://' + _dom
-            _dom = _dom.rstrip('/')
-            _SITE_DOMAIN_CACHE[url] = (now, _dom)
-            return _dom
+        with io.open(_SITE_DOMAIN_FILE, 'r', encoding='utf-8') as f:
+            disk = json.load(f)
     except Exception:
-        pass
-    return fallback
+        disk = {}
+    ent = disk.get(url)
+    if isinstance(ent, (list, tuple)) and len(ent) >= 2 and now - ent[0] < 86400 and ent[1]:
+        _SITE_DOMAIN_CACHE[url] = (now, ent[1])
+        return ent[1]
+
+    def _fetch():
+        try:
+            try:
+                import ssl as _sslmod
+                _ctx = _sslmod._create_unverified_context()
+            except Exception:
+                _ctx = None
+            _req = urllib.request.Request(url, headers={'User-Agent': 'okhttp/3.12.1'})
+            _raw = urllib.request.urlopen(_req, timeout=2, context=_ctx).read()
+            _obj = json.loads(_raw.decode('utf-8', 'ignore'))
+            _dom = str(_obj.get('domain') or '').strip()
+            if _dom and _obj.get('enabled', True):
+                if '://' not in _dom:
+                    _dom = 'http://' + _dom
+                _dom = _dom.rstrip('/')
+                _SITE_DOMAIN_CACHE[url] = (time.time(), _dom)
+                d = dict(disk)
+                d[url] = (time.time(), _dom)
+                with io.open(_SITE_DOMAIN_FILE, 'w', encoding='utf-8') as f:
+                    json.dump(d, f)
+        except Exception:
+            pass
+
+    if ent is not None:
+        try:
+            _th.Thread(target=_fetch, daemon=True).start()
+        except Exception:
+            pass
+        return fallback
+    _fetch()
+    return _SITE_DOMAIN_CACHE.get(url, (0, fallback))[1]
 
 UA = 'okhttp/3.12.1'
 
@@ -684,7 +711,10 @@ class Spider(_Spider):
         return {'list': [vod]}
 
     def _play(self, vids):
+        """组装播放列表。长剧(单来源≥100集)只保留覆盖最全的一条线路,
+        避免 档位×集数 撑爆 play_url 导致 TVBox 壳解析卡顿(凡人修仙传 13×200=35万字符)。"""
         lines, order = [], {}
+        rows = []
         for raw in vids:
             f = {}
             for fn, wt, v in _pb(raw):
@@ -694,7 +724,7 @@ class Spider(_Spider):
             if not path:
                 continue
             src = f.get(9) or ''
-            name = f.get(10) or src or '天堂'
+            name = f.get(10) or src or '橘汁'
             title = f.get(2) or f.get(3) or ('第%s集' % _txt(f.get(1)))
             if _MEDIA_RE.match(path):
                 url = path
@@ -702,10 +732,20 @@ class Spider(_Spider):
                 url = base64.b64encode(json.dumps(
                     {'vodPlayFrom': src, 'playUrl': path},
                     separators=(',', ':')).encode()).decode()
+            rows.append((name, title, url))
             if name not in order:
                 order[name] = []
                 lines.append(name)
             order[name].append('%s$%s' % (title, url))
+        # 长剧收敛: 单线路集数>=100 时只出覆盖最全的一条(优先4K/蓝光关键词)
+        if lines and max(len(order[n]) for n in lines) >= 100:
+            def score(n):
+                eps = len(order[n])
+                bonus = 2 if ('4K' in n or '蓝光' in n) else 0
+                return (eps, bonus)
+            best = max(lines, key=score)
+            lines = [best]
+            order = {best: order[best]}
         return ('$$$'.join(lines),
                 '$$$'.join('#'.join(order[n]) for n in lines))
 
