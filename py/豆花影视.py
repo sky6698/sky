@@ -21,6 +21,8 @@ from lxml import etree
 from base.spider import Spider
 
 
+_RESOLVE_CACHE = {}
+
 class Spider(Spider):
     def __init__(self):
         self.name = "dhys"
@@ -617,65 +619,44 @@ class Spider(Spider):
         return None
 
     def _resolve_play_url(self, url):
-        """递归解析多级 m3u8，返回最终可播放的媒体播放列表 URL
-
-        vip 线路的 aa.url 是站内相对路径 /api/m3u8?...，解析链如下：
-          dhvideo.cc/api/m3u8      →302→ box.dyrs.com.de/api/super  (主播放列表,200)
-            └─ /api/direct?vip1    →302→ vip1.wzzym3u8.cc/.../1.m3u8 (媒体播放列表,可播放)
-
-        requests 的 allow_redirects 只跟 HTTP 302，不会解析 m3u8 内容里的子流相对路径，
-        因此需要手动逐层解析：遇到主播放列表(EXT-X-STREAM-INF)就取子流 URL 继续跟进，
-        遇到媒体播放列表(EXTINF)即为目标，返回该 URL。
-        """
-        visited = set()
+        """快速解析多级 m3u8: 优先 /api/direct 子流(实测直达最终媒体列表)。
+        避免逐个请求所有子流(每个 15s 超时)导致开播 15s 卡顿。结果缓存 10 分钟。"""
+        global _RESOLVE_CACHE
         current = self._fix_url(url)
-        for _ in range(10):  # 最多 10 层，防死循环
-            if current in visited:
-                break
-            visited.add(current)
-            try:
-                r = requests.get(current, headers=self.header,
-                                 timeout=20, allow_redirects=True)
-            except Exception:
-                return current
+        hit = _RESOLVE_CACHE.get(current)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        try:
+            r = requests.get(current, headers=self.header, timeout=6, allow_redirects=True)
             final_url = r.url or current
             text = r.text or ''
-            # 主播放列表：含 EXT-X-STREAM-INF，需取子流 URL 继续解析
             if '#EXT-X-STREAM-INF' in text:
-                sub_urls = []
+                subs = []
                 for line in text.splitlines():
                     line = line.strip()
                     if line and not line.startswith('#'):
-                        sub_urls.append(urllib.parse.urljoin(final_url, line))
-                if not sub_urls:
+                        subs.append(urllib.parse.urljoin(final_url, line))
+                if not subs:
                     return final_url
-                # 逐个尝试子流，优先选重定向后落在 .m3u8 媒体播放列表的
-                # （/api/direct 会 302 到 vip1.wzzym3u8.cc/.../1.m3u8，比
-                #   /api/m3u8 返回的混合分片列表兼容性更好）
-                fallback = None
-                for sub_url in sub_urls:
-                    if sub_url in visited:
-                        continue
+                # 优先含 /direct 的子流 —— 它 302 后直接是可播媒体列表
+                ordered = sorted(subs, key=lambda u: 0 if '/direct' in u.lower() else 1)
+                for sub in ordered[:2]:
                     try:
-                        sr = requests.get(sub_url, headers=self.header,
-                                          timeout=15, allow_redirects=True)
-                        sub_final = sr.url or sub_url
-                        sub_text = sr.text or ''
-                        if '.m3u8' in sub_final.lower() and '#EXTINF' in sub_text:
-                            return sub_final
-                        if fallback is None and '#EXTINF' in sub_text:
-                            fallback = sub_final
+                        sr = requests.get(sub, headers=self.header, timeout=6, allow_redirects=True)
+                        sf = sr.url or sub
+                        st = sr.text or ''
+                        if '#EXTINF' in st or self.isVideoFormat(sf):
+                            _RESOLVE_CACHE[current] = (time.time(), sf)
+                            return sf
                     except Exception:
                         continue
-                if fallback:
-                    return fallback
-                current = sub_urls[0]
-                continue
-            # 媒体播放列表（含 EXTINF）或视频直链 → 可播放，返回
-            if '#EXTINF' in text or self.isVideoFormat(final_url):
-                return final_url
-            return final_url
-        return current
+                out = ordered[0]
+            else:
+                out = final_url
+            _RESOLVE_CACHE[current] = (time.time(), out)
+            return out
+        except Exception:
+            return current
 
     def playerContent(self, flag, id, vipFlags):
         """解析播放地址 - 从 xg_video_player_doc 提取真实视频URL"""
