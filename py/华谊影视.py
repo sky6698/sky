@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 # 华谊影视 TVBox spider — 协议逆向完整版
+import io
+import os
 import json
 import re
 import sys
@@ -31,34 +33,59 @@ VC = '6001'
 HOST = 'http://43.241.18.119:18004'
 _SITE_URL = 'https://1851089669.cdn.123clouddisk.com/1851089669/44107727'
 
-# ---- 站点动态域名（config.json 的 site 地址，2026-11-25 修复）----
+# ---- 站点动态域名：磁盘缓存 + 后台刷新，避免每次 init 阻塞 ----
 _SITE_DOMAIN_CACHE = {}
+_SITE_DOMAIN_FILE = os.path.join(os.environ.get('TEMP', '/tmp'), 'tvbox_site_domain_cache.json')
 
 def _site_domain(url, fallback):
-    """拉取订阅 site 配置里的 domain；失败/未开启则回退内置 host。缓存 30 分钟。"""
+    """优先读磁盘缓存(24h)立即返回，配置刷新放后台线程；无缓存时同步拉取但仅 2s 超时。"""
+    import threading as _th
+    now = time.time()
+    hit = _SITE_DOMAIN_CACHE.get(url)
+    if hit and now - hit[0] < 1800:
+        return hit[1]
+    disk = {}
     try:
-        now = time.time()
-        hit = _SITE_DOMAIN_CACHE.get(url)
-        if hit and now - hit[0] < 1800:
-            return hit[1]
-        try:
-            import ssl as _sslmod
-            _ctx = _sslmod._create_unverified_context()
-        except Exception:
-            _ctx = None
-        _req = urllib.request.Request(url, headers={'User-Agent': 'okhttp/3.12.1'})
-        _raw = urllib.request.urlopen(_req, timeout=8, context=_ctx).read()
-        _obj = json.loads(_raw.decode('utf-8', 'ignore'))
-        _dom = str(_obj.get('domain') or '').strip()
-        if _dom and _obj.get('enabled', True):
-            if '://' not in _dom:
-                _dom = 'http://' + _dom
-            _dom = _dom.rstrip('/')
-            _SITE_DOMAIN_CACHE[url] = (now, _dom)
-            return _dom
+        with io.open(_SITE_DOMAIN_FILE, 'r', encoding='utf-8') as f:
+            disk = json.load(f)
     except Exception:
-        pass
-    return fallback
+        disk = {}
+    ent = disk.get(url)
+    if isinstance(ent, (list, tuple)) and len(ent) >= 2 and now - ent[0] < 86400 and ent[1]:
+        _SITE_DOMAIN_CACHE[url] = (now, ent[1])
+        return ent[1]
+
+    def _fetch():
+        try:
+            try:
+                import ssl as _sslmod
+                _ctx = _sslmod._create_unverified_context()
+            except Exception:
+                _ctx = None
+            _req = urllib.request.Request(url, headers={'User-Agent': 'okhttp/3.12.1'})
+            _raw = urllib.request.urlopen(_req, timeout=2, context=_ctx).read()
+            _obj = json.loads(_raw.decode('utf-8', 'ignore'))
+            _dom = str(_obj.get('domain') or '').strip()
+            if _dom and _obj.get('enabled', True):
+                if '://' not in _dom:
+                    _dom = 'http://' + _dom
+                _dom = _dom.rstrip('/')
+                _SITE_DOMAIN_CACHE[url] = (time.time(), _dom)
+                d = dict(disk)
+                d[url] = (time.time(), _dom)
+                with io.open(_SITE_DOMAIN_FILE, 'w', encoding='utf-8') as f:
+                    json.dump(d, f)
+        except Exception:
+            pass
+
+    if ent is not None:
+        try:
+            _th.Thread(target=_fetch, daemon=True).start()
+        except Exception:
+            pass
+        return fallback
+    _fetch()
+    return _SITE_DOMAIN_CACHE.get(url, (0, fallback))[1]
 
 UA = 'okhttp/3.12.1'
 
