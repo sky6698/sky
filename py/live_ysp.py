@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import urllib.parse
 import urllib.request
+from urllib.parse import urljoin, urlparse
 
 sys.path.append('..')
 
@@ -25,8 +26,8 @@ try:
     from base.spider import Spider as SpiderBase
 except Exception:
     class SpiderBase(object):
-        def getProxyUrl(self, local=True):
-            return 'http://127.0.0.1:9978/proxy?do=py'
+        def getProxyUrl(self):
+            return 'http://127.0.0.1:9978/proxy?do=py&'
 
 
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
@@ -430,156 +431,214 @@ class Spider(SpiderBase):
     def manualVideoCheck(self):
         return False
 
-    # ---------- 频道分组 ----------
+    def destroy(self):
+        return ''
+
+    # ---------- 分组 ----------
     def _groups(self):
-        """返回 [(分类ID, 分类名, [(id, 名称, logo)])]。"""
+        """[(组名, [(id, 名称, cnlid, livepid, defn)])]。"""
         g_cctv, g_ws, g_cgtn, g_vip = [], [], [], []
         for slug, name, cnlid, pid, defn in CHANNELS:
-            item = (slug, name, _logo(slug))
-            if slug.startswith('cctv') and ('jc' in slug or '风云' in name):
-                g_vip.append(item)
-            elif slug.startswith('cgtn'):
+            item = (slug, name, cnlid, pid, defn)
+            if slug.startswith('cgtn'):
                 g_cgtn.append(item)
+            elif slug in ('cctvfyjc', 'cctvdyjc', 'cctvhjjc'):
+                g_vip.append(item)
             elif slug.endswith('ws') or slug in ('dnws', 'cetv1') or '卫视' in name or '教育' in name:
                 g_ws.append(item)
             else:
                 g_cctv.append(item)
         groups = [
-            ('cctv', '央视频道', g_cctv),
-            ('ws', '卫视频道', g_ws),
-            ('cgtn', 'CGTN', g_cgtn),
-            ('vip', '付费剧场', g_vip),
+            ('央视', g_cctv), ('卫视', g_ws), ('CGTN', g_cgtn), ('付费剧场', g_vip),
         ]
-        # 广东广电动态分类
+        # 广东广电：动态目录，id 用 gd_<cid>
         try:
-            res = _gd_get(_GD_CATALOG, timeout=10)
+            res = _gd_get(_GD_CATALOG, timeout=8)
             cats = res.get('categoryTvChannelResps') if isinstance(res, dict) else None
             gd, seen = [], set()
             if isinstance(cats, list):
                 for cat in cats:
                     for row in (cat.get('tvChannelEntityList') or []):
+                        # tvType 1/2 = 电视台；其它(3=电台)过滤掉
+                        if row.get('tvType') not in (1, 2):
+                            continue
                         cid = str(row.get('tvChannelPk') or '').lstrip('0')
                         nm = str(row.get('channelName') or '').strip()
                         if not cid or not nm or cid in seen:
                             continue
+                        if '电台' in nm:
+                            continue
                         seen.add(cid)
-                        gd.append(('gd_' + cid, nm, ''))
+                        gd.append(('gd_' + cid, nm, '', '', 'fhd'))
             if gd:
-                groups.append(('gd', '广东广电', gd))
+                groups.append(('广东广电', gd))
         except Exception:
             pass
-        return [(tid, nm, items) for tid, nm, items in groups if items]
+        return groups
 
-    def _all_channels(self):
-        out = []
-        for tid, nm, items in self._groups():
-            for cid, cname, logo in items:
-                out.append((cid, cname, logo, nm))
-        return out
-
-    def _find(self, cid):
-        for tid, nm, items in self._groups():
-            for iid, cname, logo in items:
-                if iid == cid:
-                    return cname, logo, nm
-        return cid, '', '直播'
-
-    def _to_vod(self, cid, name, logo='', group='直播'):
-        return {
-            'vod_id': cid,
-            'vod_name': name,
-            'vod_pic': logo,
-            'type_name': group,
-            'vod_year': '',
-            'vod_area': '',
-            'vod_remarks': '直播',
-            'vod_actor': '',
-            'vod_director': '',
-            'vod_content': name + ' 高清直播',
-            'vod_play_from': '直播',
-            'vod_play_url': name + '$' + cid,
-        }
-
-    # ---------- TVBox 点播式接口 ----------
-    def homeContent(self, filter=None):
-        classes = []
-        for tid, nm, items in self._groups():
-            classes.append({'type_id': tid, 'type_name': nm})
-        return {'class': classes, 'list': []}
-
-    def homeVideoContent(self):
-        vods = []
-        for cid, name, logo, group in self._all_channels():
-            vods.append(self._to_vod(cid, name, logo, group))
-        return {'list': vods}
-
-    def categoryContent(self, tid, pg='1', filter=None, extend=None):
-        vods = []
-        for gid, nm, items in self._groups():
-            if gid == str(tid):
-                for cid, cname, logo in items:
-                    vods.append(self._to_vod(cid, cname, logo, nm))
-                break
-        return {'page': 1, 'pagecount': 1, 'limit': len(vods) or 1,
-                'total': len(vods), 'list': vods}
-
-    def detailContent(self, ids):
-        cid = str(ids[0]) if ids else ''
-        name, logo, group = self._find(cid)
-        return {'list': [self._to_vod(cid, name, logo, group)]}
-
-    def searchContent(self, key='', quick=False, pg='1'):
-        k = str(key or '').strip().lower()
-        vods = []
-        for cid, name, logo, group in self._all_channels():
-            if not k or k in name.lower() or k in cid.lower():
-                vods.append(self._to_vod(cid, name, logo, group))
-        return {'list': vods, 'page': 1}
-
-    def playerContent(self, flag=None, id='', vipFlags=None):
-        """实时取流，返回 CDN 直链（直链约 600s 有效，每次点播都重新签名）。"""
-        cid = str(id or '')
-        try:
-            if cid.startswith('gd_'):
-                url = _gd_playurl(cid[3:])
-            else:
-                url = _get_ctv_url(cid)
-            if url:
-                return {'parse': 0, 'playUrl': '', 'url': url,
-                        'header': {'User-Agent': UA, 'Referer': 'https://live.cctv.cn/'}}
-        except Exception as e:
-            return {'parse': 1, 'playUrl': '', 'url': '', 'header': {}}
-        return {'parse': 1, 'playUrl': '', 'url': '', 'header': {}}
-
-    # ---------- 直播接口兼容 ----------
+    # ---------- 直播接口：返回 M3U 文本 ----------
     def liveContent(self, url=''):
-        cid = str(url or '')
-        try:
-            if cid.startswith('gd_'):
-                m3u8 = _gd_playurl(cid[3:])
-            else:
-                m3u8 = _get_ctv_url(cid)
-            if m3u8:
-                return {'parse': 0, 'url': m3u8,
-                        'header': {'User-Agent': UA, 'Referer': 'https://live.cctv.cn/'}}
-        except Exception:
-            pass
-        return {'parse': 1, 'url': '', 'header': {}}
+        lines = ['#EXTM3U']
+        base = self.getProxyUrl() or 'http://127.0.0.1:9978/proxy?do=py&'
+        if not base.endswith(('?', '&')):
+            base += '&'
+        for group_name, items in self._groups():
+            lines.append('')
+            lines.append('#  ' + group_name)
+            for cid, name, cnlid, pid, defn in items:
+                lines.append('#EXTINF:-1 tvg-id="%s" tvg-name="%s" group-title="%s",%s' % (
+                    name, name, group_name, name))
+                lines.append(base + 'fun=cctv&id=' + urllib.parse.quote(cid))
+        return '\n'.join(lines)
 
+    # ---------- localProxy：实时取流 + 修正分片路径 ----------
     def localProxy(self, params=None):
         params = params or {}
-        cid = str(params.get('id') or params.get('url') or '')
         try:
-            if cid.startswith('gd_'):
-                url = _gd_playurl(cid[3:])
-            else:
-                url = _get_ctv_url(cid)
-            return [302, 'text/plain', '', {'Location': url}]
+            fun = params.get('fun')
+            if fun != 'cctv':
+                return self._error('未知请求')
+            cid = str(params.get('id') or '')
+            if not cid:
+                return self._error('缺少频道ID')
+            playseek = params.get('playseek')
+            url = None
+            if playseek and '-' in str(playseek):
+                url = self._playback(cid, str(playseek))
+            if not url:
+                url = self._live(cid)
+            if not url:
+                return self._error('获取播放地址失败')
+            fixed = self._fetch_fix(url)
+            if not fixed:
+                return self._error('获取m3u8失败')
+            return [200, 'application/vnd.apple.mpegurl', fixed]
         except Exception as e:
-            return [502, 'text/plain', '取流失败: ' + str(e)[:120]]
+            return self._error('内部错误: ' + str(e)[:80])
 
     def proxy(self, params=None):
         return self.localProxy(params)
+
+    def _find_ch(self, cid):
+        for group_name, items in self._groups():
+            for item in items:
+                if item[0] == cid:
+                    return item
+        return None
+
+    def _live(self, cid):
+        """实时取 m3u8 直链。"""
+        if cid.startswith('gd_'):
+            return _gd_playurl(cid[3:])
+        ch = self._find_ch(cid)
+        if not ch:
+            return None
+        return _get_ctv_url(cid)
+
+    def _playback(self, cid, playseek):
+        """回看：playseek=起-止 (yyyyMMddHHmmss)。"""
+        try:
+            a, b = playseek.split('-', 1)
+            s = time.mktime(time.strptime(a, '%Y%m%d%H%M%S'))
+            e = time.mktime(time.strptime(b, '%Y%m%d%H%M%S'))
+        except Exception:
+            return None
+        if cid.startswith('gd_'):
+            return None
+        ch = self._find_ch(cid)
+        if not ch:
+            return None
+        cnlid, pid, defn = ch[2], ch[3], ch[4]
+        try:
+            return jce_timeshift_url(pid, cnlid, int(s), int(e), defn or 'fhd')
+        except Exception:
+            return None
+
+    def _fetch_fix(self, play_url):
+        """拉 m3u8 并把 .ts 相对路径补成绝对 URL。"""
+        try:
+            req = urllib.request.Request(play_url, headers={
+                'User-Agent': 'qqlive', 'Accept': '*/*',
+                'Referer': 'https://live.cctv.cn/',
+            })
+            with urllib.request.urlopen(req, timeout=15) as r:
+                content = r.read().decode('utf-8', 'replace')
+                final = r.geturl()
+            if '#EXTM3U' not in content:
+                return None
+            parsed = urlparse(final)
+            base = '%s://%s%s/' % (parsed.scheme, parsed.netloc,
+                                   parsed.path[:parsed.path.rfind('/') + 1] if '/' in parsed.path else '')
+            out = []
+            for line in content.splitlines():
+                st = line.strip()
+                if st and not st.startswith('#') and ('.ts' in st or '.m3u8' in st):
+                    out.append(st if st.startswith(('http://', 'https://')) else urljoin(base, st))
+                else:
+                    out.append(line)
+            return '\n'.join(out)
+        except Exception:
+            return None
+
+    def _error(self, msg):
+        body = ('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:0\n'
+                '#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nerror.ts\n'
+                '#EXT-X-ENDLIST\n# ' + msg)
+        return [500, 'application/vnd.apple.mpegurl', body]
+
+    # ---------- 点播式接口(兼容，也返回列表) ----------
+    def homeContent(self, filter=None):
+        return {'class': [{'type_id': nm, 'type_name': nm} for nm, _ in self._groups()], 'list': []}
+
+    def homeVideoContent(self):
+        rows = []
+        for nm, items in self._groups():
+            for cid, cname, cnlid, pid, defn in items:
+                rows.append(self._to_vod(cid, cname, nm))
+        return {'list': rows}
+
+    def categoryContent(self, tid, pg='1', filter=None, extend=None):
+        rows = []
+        for nm, items in self._groups():
+            if nm == str(tid):
+                for cid, cname, cnlid, pid, defn in items:
+                    rows.append(self._to_vod(cid, cname, nm))
+                break
+        return {'page': 1, 'pagecount': 1, 'limit': len(rows) or 1, 'total': len(rows), 'list': rows}
+
+    def detailContent(self, ids):
+        cid = str(ids[0]) if ids else ''
+        nm = '直播'
+        for g, items in self._groups():
+            for it in items:
+                if it[0] == cid:
+                    nm = it[1]
+        return {'list': [self._to_vod(cid, nm, '直播')]}
+
+    def searchContent(self, key='', quick=False, pg='1'):
+        k = str(key or '').strip().lower()
+        rows = []
+        for g, items in self._groups():
+            for cid, cname, cnlid, pid, defn in items:
+                if not k or k in cname.lower() or k in cid.lower():
+                    rows.append(self._to_vod(cid, cname, g))
+        return {'list': rows, 'page': 1}
+
+    def _to_vod(self, cid, name, group):
+        return {
+            'vod_id': cid, 'vod_name': name, 'vod_pic': '',
+            'type_name': group, 'vod_remarks': '直播',
+            'vod_content': name + ' 高清直播',
+            'vod_play_from': '直播', 'vod_play_url': name + '$' + cid,
+        }
+
+    def playerContent(self, flag=None, id='', vipFlags=None):
+        cid = str(id or '')
+        url = self._live(cid)
+        if url:
+            return {'parse': 0, 'playUrl': '', 'url': url,
+                    'header': {'User-Agent': 'qqlive', 'Referer': 'https://live.cctv.cn/'}}
+        return {'parse': 1, 'playUrl': '', 'url': '', 'header': {}}
 
     def action(self, action):
         return ''
