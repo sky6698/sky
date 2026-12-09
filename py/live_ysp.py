@@ -422,7 +422,6 @@ class Spider(SpiderBase):
         return '央视直播'
 
     def init(self, extend=''):
-        self._gd_groups = None
         return None
 
     def isVideoFormat(self, url):
@@ -431,73 +430,148 @@ class Spider(SpiderBase):
     def manualVideoCheck(self):
         return False
 
-    def _proxy(self, params):
+    # ---------- 频道分组 ----------
+    def _groups(self):
+        """返回 [(分类ID, 分类名, [(id, 名称, logo)])]。"""
+        g_cctv, g_ws, g_cgtn, g_vip = [], [], [], []
+        for slug, name, cnlid, pid, defn in CHANNELS:
+            item = (slug, name, _logo(slug))
+            if slug.startswith('cctv') and ('jc' in slug or '风云' in name):
+                g_vip.append(item)
+            elif slug.startswith('cgtn'):
+                g_cgtn.append(item)
+            elif slug.endswith('ws') or slug in ('dnws', 'cetv1') or '卫视' in name or '教育' in name:
+                g_ws.append(item)
+            else:
+                g_cctv.append(item)
+        groups = [
+            ('cctv', '央视频道', g_cctv),
+            ('ws', '卫视频道', g_ws),
+            ('cgtn', 'CGTN', g_cgtn),
+            ('vip', '付费剧场', g_vip),
+        ]
+        # 广东广电动态分类
         try:
-            return self.getProxyUrl(params)
-        except Exception:
-            try: return self.getProxyUrl()
-            except Exception: return 'http://127.0.0.1:9978/proxy?do=py'
-
-    def liveContent(self, url=''):
-        """TVBox 直播接口：分组 -> 频道列表。URL 指向本地代理以实时取流。"""
-        groups = []
-
-        # 央视/卫视
-        ctv = []
-        for c in CHANNELS:
-            slug, name = c[0], c[1]
-            ctv.append({
-                'name': name,
-                'url': self._proxy({'src': 'cctv', 'id': slug}),
-                'logo': _logo(slug),
-                'tvgId': slug,
-            })
-        groups.append({'name': '央视/卫视', 'channel': ctv})
-
-        # 广东广电（目录失败不影响央视）
-        try:
-            gd = []
             res = _gd_get(_GD_CATALOG, timeout=10)
             cats = res.get('categoryTvChannelResps') if isinstance(res, dict) else None
+            gd, seen = [], set()
             if isinstance(cats, list):
-                seen = set()
                 for cat in cats:
-                    rows = cat.get('tvChannelEntityList') or []
-                    for row in rows:
+                    for row in (cat.get('tvChannelEntityList') or []):
                         cid = str(row.get('tvChannelPk') or '').lstrip('0')
                         nm = str(row.get('channelName') or '').strip()
-                        if not cid or not nm or cid in seen: continue
+                        if not cid or not nm or cid in seen:
+                            continue
                         seen.add(cid)
-                        gd.append({
-                            'name': nm,
-                            'url': self._proxy({'src': 'gd', 'id': cid}),
-                            'tvgId': 'gd' + cid,
-                        })
+                        gd.append(('gd_' + cid, nm, ''))
             if gd:
-                groups.append({'name': '广东广电', 'channel': gd})
+                groups.append(('gd', '广东广电', gd))
         except Exception:
             pass
+        return [(tid, nm, items) for tid, nm, items in groups if items]
 
-        return {'list': groups}
+    def _all_channels(self):
+        out = []
+        for tid, nm, items in self._groups():
+            for cid, cname, logo in items:
+                out.append((cid, cname, logo, nm))
+        return out
 
-    # 兼容点播式调用
+    def _find(self, cid):
+        for tid, nm, items in self._groups():
+            for iid, cname, logo in items:
+                if iid == cid:
+                    return cname, logo, nm
+        return cid, '', '直播'
+
+    def _to_vod(self, cid, name, logo='', group='直播'):
+        return {
+            'vod_id': cid,
+            'vod_name': name,
+            'vod_pic': logo,
+            'type_name': group,
+            'vod_year': '',
+            'vod_area': '',
+            'vod_remarks': '直播',
+            'vod_actor': '',
+            'vod_director': '',
+            'vod_content': name + ' 高清直播',
+            'vod_play_from': '直播',
+            'vod_play_url': name + '$' + cid,
+        }
+
+    # ---------- TVBox 点播式接口 ----------
     def homeContent(self, filter=None):
-        return {'class': [], 'list': []}
+        classes = []
+        for tid, nm, items in self._groups():
+            classes.append({'type_id': tid, 'type_name': nm})
+        return {'class': classes, 'list': []}
 
     def homeVideoContent(self):
-        return {'list': []}
+        vods = []
+        for cid, name, logo, group in self._all_channels():
+            vods.append(self._to_vod(cid, name, logo, group))
+        return {'list': vods}
 
-    def playerContent(self, flag, id, vipFlags):
-        return {'parse': 0, 'playUrl': id, 'url': id}
+    def categoryContent(self, tid, pg='1', filter=None, extend=None):
+        vods = []
+        for gid, nm, items in self._groups():
+            if gid == str(tid):
+                for cid, cname, logo in items:
+                    vods.append(self._to_vod(cid, cname, logo, nm))
+                break
+        return {'page': 1, 'pagecount': 1, 'limit': len(vods) or 1,
+                'total': len(vods), 'list': vods}
+
+    def detailContent(self, ids):
+        cid = str(ids[0]) if ids else ''
+        name, logo, group = self._find(cid)
+        return {'list': [self._to_vod(cid, name, logo, group)]}
+
+    def searchContent(self, key='', quick=False, pg='1'):
+        k = str(key or '').strip().lower()
+        vods = []
+        for cid, name, logo, group in self._all_channels():
+            if not k or k in name.lower() or k in cid.lower():
+                vods.append(self._to_vod(cid, name, logo, group))
+        return {'list': vods, 'page': 1}
+
+    def playerContent(self, flag=None, id='', vipFlags=None):
+        """实时取流，返回 CDN 直链（直链约 600s 有效，每次点播都重新签名）。"""
+        cid = str(id or '')
+        try:
+            if cid.startswith('gd_'):
+                url = _gd_playurl(cid[3:])
+            else:
+                url = _get_ctv_url(cid)
+            if url:
+                return {'parse': 0, 'playUrl': '', 'url': url,
+                        'header': {'User-Agent': UA, 'Referer': 'https://live.cctv.cn/'}}
+        except Exception as e:
+            return {'parse': 1, 'playUrl': '', 'url': '', 'header': {}}
+        return {'parse': 1, 'playUrl': '', 'url': '', 'header': {}}
+
+    # ---------- 直播接口兼容 ----------
+    def liveContent(self, url=''):
+        cid = str(url or '')
+        try:
+            if cid.startswith('gd_'):
+                m3u8 = _gd_playurl(cid[3:])
+            else:
+                m3u8 = _get_ctv_url(cid)
+            if m3u8:
+                return {'parse': 0, 'url': m3u8,
+                        'header': {'User-Agent': UA, 'Referer': 'https://live.cctv.cn/'}}
+        except Exception:
+            pass
+        return {'parse': 1, 'url': '', 'header': {}}
 
     def localProxy(self, params=None):
-        """播放时实时取流，302 跳转到有效 CDN 直链。"""
         params = params or {}
-        src = str(params.get('src') or '')
-        cid = str(params.get('id') or '')
+        cid = str(params.get('id') or params.get('url') or '')
         try:
-            if src == 'gd':
-                url = _gd_playurl(cid)
+            if cid.startswith('gd_'):
+                url = _gd_playurl(cid[3:])
             else:
                 url = _get_ctv_url(cid)
             return [302, 'text/plain', '', {'Location': url}]
