@@ -190,15 +190,15 @@ def _v51_extract_model(body_text, vid):
     return dict(raw) if isinstance(raw, dict) else None
 
 def _v51_preload(vid):
-    """v51 preload/v1 取流：动态设备 + field21=312。成功返回 video_model dict，失败 None。"""
+    """v0.16.36 currentApp profile: 74732 + video_model/v1/ 扁平 payload + field21=369。成功返回 video_model dict，失败 None。"""
     dev = _v51_dev()
     if dev.get("reg") != 1:
         return None
     now_ms = int(time.time() * 1000)
     pairs = [
-        ("aid", "8662"), ("app_name", "novelread"), ("version_code", "74532"),
-        ("version_name", "7.4.5.32"), ("update_version_code", "74532"),
-        ("manifest_version_code", "74532"), ("os", "android"), ("ssmix", "a"),
+        ("aid", "8662"), ("app_name", "novelread"), ("version_code", "74732"),
+        ("version_name", "7.4.7.32"), ("update_version_code", "74732"),
+        ("manifest_version_code", "74732"), ("os", "android"), ("ssmix", "a"),
         ("channel", "update_64"), ("device_platform", "android"),
         ("device_type", "25053RT47C"), ("device_brand", "Redmi"),
         ("os_version", "16"), ("os_api", "36"), ("ac", "wifi"),
@@ -206,23 +206,21 @@ def _v51_preload(vid):
         ("iid", dev["iid"]), ("cdid", dev["cdid"]), ("device_id", dev["did"]),
         ("_rticket", str(now_ms)),
     ]
+    # 0.16.36 MobilePlayback: 单集扁平 payload, device_level=4 / source=4 / platform=1024。
+    # 批量 preload 接口即使同设备可播也可能回空体, 故改用 video_model/v1/。
     payload = json.dumps({
-        "biz_param": {
-            "detail_page_version": 0, "device_level": 2, "disable_digg_stat": False,
-            "disable_video_relate_book": False, "need_all_video_definition": True,
-            "need_mp4_align": False, "use_os_player": False, "use_server_dns": False,
-            "video_platform": 1024,
-        },
-        "mixed_video_id_map": {"1004": [vid]},
-        "dr_scene": "preload",
+        "video_id": vid, "video_id_type": 0, "device_level": 4,
+        "need_all_video_definition": True, "need_mp4_align": False,
+        "use_os_player": False, "video_platform": 1024,
+        "source": 4, "from_video_id": "",
     }, separators=(",", ":")).encode("utf-8")
     gz = gzip.compress(payload)
     for base in (
-        "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1",
-        "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/preload/v1",
+        "https://reading.snssdk.com/novel/player/video_model/v1/",
+        "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_model/v1/",
     ):
         try:
-            url, sh = _v5_sign_playback(base, pairs, gz, now_ms, dev["pNonce"], dev["pStart"], field21=312)
+            url, sh = _v5_sign_playback(base, pairs, gz, now_ms, dev["pNonce"], dev["pStart"], field21=369)
             hdrs = {"User-Agent": V5_PRELOAD_UA, "Accept": "application/json", "Content-Encoding": "gzip"}
             hdrs.update(sh)
             r = _v51_http().post(url, headers=hdrs, data=gz, timeout=8)
@@ -230,7 +228,7 @@ def _v51_preload(vid):
                 model = _v51_extract_model(r.text, vid)
                 if model:
                     try:
-                        _play_log("v51 preload ok %s (%d bytes)" % (vid, len(r.content)))
+                        _play_log("v51 v5-model ok %s (%d bytes)" % (vid, len(r.content)))
                     except Exception:
                         pass
                     return model
@@ -534,15 +532,15 @@ def _v5_aes_encrypt(key_bytes: bytes, ts: int, source: bytes, iv_bytes: bytes) -
     return bytes([key[31]]) + bytes(out)
 
 
-def _v5_medusa(query_str: str, body_bytes, ts: int, who: dict, p_nonce: str, p_start: int, field21: int = 312) -> str:
-    # 对齐 hongguoTV-kotlin v0.16.16 Signer.medusaV5:
-    # 设备信封扩展到 36 字段(到 field38), flags=4480000000000000,
+def _v5_medusa(query_str: str, body_bytes, ts: int, who: dict, p_nonce: str, p_start: int, field21: int = 369) -> str:
+    # 对齐 hongguoTV-kotlin v0.16.36 Signer.medusaV5 / V5Constants:
+    # 设备信封扩展到 36 字段(到 field38), flags=ByteArray(8) 全零,
     # counter block=305/4/694367/1621072674, deviceToken 前置 'A'。
-    # 这是 2026-11-25 官方 74532 profile 恢复取流的关键差异。
+    # 0.16.36 issue#179: field21=369(zigzag 738); 旧 312 + 4480... flags 对新注册设备回 200/0B。
     query = _sm3(query_str.encode("utf-8"))
     body_md5 = hashlib.md5(body_bytes).digest() if body_bytes is not None else bytes(16)
     f13 = _v5_hash_f13(query, body_md5, ts)
-    flags = bytes.fromhex("4480000000000000")
+    flags = bytes(8)  # 0.16.36: ByteArray(8), 旧 4480000000000000 会让新设备回 200/0B
     version = who["version_name"]
     # device token: 24 字符 base64url nonce 前置 'A' 补足 25 位
     _pn = p_nonce or ""
@@ -637,7 +635,7 @@ def _v5_encode_query(pairs) -> str:
     )
 
 
-def _v5_sign_playback(base_url: str, pairs: list, body_bytes, now_ms: int, p_nonce: str, p_start: int, field21: int = 312):
+def _v5_sign_playback(base_url: str, pairs: list, body_bytes, now_ms: int, p_nonce: str, p_start: int, field21: int = 369):
     ts = now_ms // 1000
     body_md5 = hashlib.md5(body_bytes).digest() if body_bytes is not None else bytes(16)
     chosen_q = None
@@ -5962,7 +5960,7 @@ def _video_model(video_id: str, config: Mapping[str, Any], video_url: str | None
     # 2026-11-16: v0.16.5 MedusaV5 真签名（medusa 字段6=license 修复，真网 6/6 成功）。
     # 置于老签名之前作为主力——老链路 (_core_sixgod) 恒回试看/空体；V5 失败才回落老逻辑。
     # ===== V51-CALL-MARK =====
-    # 2026-11-24: v51 preload/v1 高清链路（动态注册设备 + field21=312），移植自参考源。
+    # 2026-12-12: v0.16.36 对齐链路（74732 + video_model/v1/ + field21=369 + flags 全零）。
     try:
         _v51_model = _v51_preload(video_id.split("@")[0].strip())
         if _v51_model:
