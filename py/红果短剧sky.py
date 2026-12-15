@@ -10597,6 +10597,14 @@ class Spider(Spider):
         kw = _text(key)[:SEARCH_MAX_KEY]
         if not kw:
             return {"page": page, "pagecount": 1, "limit": 0, "total": 0, "list": []}
+        # v0.9.3-beta.5 App 搜索优先：官网 /api/search/result 已失效。
+        try:
+            _items, _more = _app_search_v093(kw, page)
+            if _items:
+                return {"page": page, "pagecount": page + 1 if _more else page,
+                        "limit": len(_items), "total": len(_items) * page, "list": _items}
+        except Exception:
+            pass
         def search_key(p):
             return json.dumps(["kw", kw, p], ensure_ascii=False)
 
@@ -10931,3 +10939,103 @@ class Spider(Spider):
             return [200, "video/mp4", plain]
         except Exception:
             return [502, "text/plain", b"media resolve failed"]
+
+# ===== v0.9.3-beta.5 App 搜索：GET /reading/bookapi/search/tab/v =====
+# 上游规则：未注册设备恒回 HTTP 200 + 0 字节；注册过的设备回 code=0 + search_tabs。
+# 每页 10 条请求、过滤后通常 6 条短剧；翻页靠 next_offset / passback / search_id。
+_APP_SEARCH_CTX: dict = {}
+
+def _app_search_v093(keyword, page=1):
+    """返回 (TVBox vod 卡片列表, has_more)。失败返回 ([], False) 由旧链兜底。"""
+    kw = _text(keyword)[:30]
+    if not kw:
+        return [], False
+    try:
+        page = max(1, int(page))
+    except (TypeError, ValueError):
+        page = 1
+    dev = _v51_dev()
+    if dev.get("reg") != 1:
+        return [], False
+    devices = {
+        "device_id": _text(dev.get("did")), "iid": _text(dev.get("iid")),
+        "install_id": _text(dev.get("iid")),
+        "device_brand": "Redmi", "device_model": "25053RT47C",
+        "device_type": "25053RT47C", "os_version": "16",
+        "version_name": "7.4.7.32", "ua": APP_UA,
+    }
+    if not devices["device_id"].isdigit() or not devices["iid"].isdigit():
+        return [], False
+    ctx = _APP_SEARCH_CTX.get(kw) if page > 1 else None
+    params = _app_params(devices)
+    params.update({
+        "version_code": "74732", "manifest_version_code": "74732",
+        "update_version_code": "74732", "pv_player": "74732",
+        "query": kw, "tab_name": "feed", "search_source": "1",
+        "offset": "0", "count": "10", "use_correct": "true",
+    })
+    if ctx:
+        params["offset"] = str(ctx.get("offset") or (page - 1) * 6)
+        if ctx.get("passback"):
+            params["passback"] = ctx["passback"]
+        if ctx.get("search_id"):
+            params["search_id"] = ctx["search_id"]
+    signed_headers, signed_url = _core_sixgod(
+        API_HOST + "/reading/bookapi/search/tab/v",
+        params, devices, None, _app_headers(devices))
+    r = _http().get(signed_url, headers=signed_headers, timeout=15)
+    if r.status_code != 200 or not r.content:
+        return [], False
+    j = r.json()
+    if str(j.get("code", -1)) != "0":
+        return [], False
+    tabs = j.get("search_tabs") or []
+    tab = tabs[0] if tabs and isinstance(tabs[0], dict) else {}
+    rows = tab.get("data") or []
+    out, seen = [], set()
+    for cell in rows:
+        if not isinstance(cell, dict):
+            continue
+        sid = _text(cell.get("book_id") or cell.get("search_result_id")
+                    or cell.get("series_id"))
+        if not sid.isdigit() or sid in seen:
+            continue
+        vd = cell.get("video_data")
+        vd = vd[0] if isinstance(vd, list) and vd else (vd if isinstance(vd, dict) else {})
+        detail = cell.get("video_detail") if isinstance(cell.get("video_detail"), dict) else {}
+        inner = vd.get("video_detail") if isinstance(vd.get("video_detail"), dict) else {}
+        cnt = detail.get("episode_cnt") or vd.get("episode_cnt") or inner.get("episode_cnt") or 0
+        try:
+            cnt = int(cnt)
+        except (TypeError, ValueError):
+            cnt = 0
+        if cnt <= 0:  # 新版只保留短剧（有集数）
+            continue
+        hl = cell.get("search_high_light")
+        title = _text(hl.get("title").get("text")) if isinstance(hl, dict) and isinstance(hl.get("title"), dict) else ""
+        title = title or _text(detail.get("series_title")) or _text(vd.get("title")) or _text(inner.get("series_title"))
+        if not title:
+            continue
+        cover = _text(vd.get("cover")) or _text(inner.get("series_cover")) or _text(detail.get("series_cover"))
+        seen.add(sid)
+        out.append({
+            "vod_id": sid, "vod_name": title, "vod_pic": cover,
+            "vod_remarks": "全%s集" % cnt,
+            "vod_content": _text(vd.get("series_intro") or inner.get("series_intro")
+                                 or detail.get("series_intro")),
+        })
+    has_more = bool(tab.get("has_more")) and bool(rows)
+    try:
+        nxt = int(tab.get("next_offset") or 0)
+    except (TypeError, ValueError):
+        nxt = 0
+    if nxt <= 0 and ctx:
+        nxt = int(ctx.get("offset") or 0) + len(rows)
+    if has_more:
+        _APP_SEARCH_CTX[kw] = {
+            "offset": nxt, "passback": _text(tab.get("passback")),
+            "search_id": _text(tab.get("search_id")),
+        }
+        if len(_APP_SEARCH_CTX) > 32:
+            _APP_SEARCH_CTX.clear()
+    return out, has_more
