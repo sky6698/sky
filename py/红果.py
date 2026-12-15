@@ -6609,30 +6609,40 @@ def _hg_session():
     return ses
 
 
-def _hg_fetch_sd(sid, timeout=8):
-    """单次请求拉详情（不重试），失败返回 {}。"""
-    try:
-        r = _hg_session().get(SITE + "/detail?series_id=" + quote(str(sid), safe=u""), timeout=timeout)
-        if r.status_code != 200:
-            return {}
-        j = _router_data(r.text)
-        p = ((j.get(u"loaderData") or {}).get(u"detail_page") or {}) if isinstance(j, dict) else {}
-        sd = p.get(u"seriesDetail") or {}
-        # 2026-11-27 起官网详情只给 3 个混淆试看 ID（episode_cnt 仍是全量），
-        # 对齐 v0.16.24 EpisodeDirectory：集数不足时用 App 匿名签名取完整目录。
+def _hg_fetch_sd(sid, timeout=8, retries=4):
+    """拉详情。官网会随机返回 72KB 的 JS 风控挑战页（无 _ROUTER_DATA），
+    单次失败不代表这部剧没数据；必须换会话重试，否则详情空壳被缓存后整部剧显示无数据。"""
+    for attempt in range(max(1, retries)):
         try:
-            cnt = int(sd.get("episode_cnt") or 0)
-            have = [str(x) for x in (sd.get("vid_list") or [])]
-            if cnt and len(have) < cnt:
-                full = _directory_episodes(sid, cnt)
-                if full and len(full) > len(have):
-                    sd = dict(sd)
-                    sd["vid_list"] = full
+            url = SITE + "/detail?series_id=" + quote(str(sid), safe=u"")
+            if attempt:
+                # 换会话 + 随机查询参数，避开同一连接的风控分流
+                _HG_TLS.ses = None
+                url += "&_hg=" + str(random.randint(100000, 999999))
+            r = _hg_session().get(url, timeout=timeout)
+            if r.status_code != 200:
+                continue
+            j = _router_data(r.text)
+            p = ((j.get(u"loaderData") or {}).get(u"detail_page") or {}) if isinstance(j, dict) else {}
+            sd = p.get(u"seriesDetail") or {}
+            if not sd:
+                continue
+            # 2026-11-27 起官网详情只给 3 个混淆试看 ID（episode_cnt 仍是全量），
+            # 对齐 v0.16.24 EpisodeDirectory：集数不足时用 App 匿名签名取完整目录。
+            try:
+                cnt = int(sd.get("episode_cnt") or 0)
+                have = [str(x) for x in (sd.get("vid_list") or [])]
+                if cnt and len(have) < cnt:
+                    full = _directory_episodes(sid, cnt)
+                    if full and len(full) > len(have):
+                        sd = dict(sd)
+                        sd["vid_list"] = full
+            except Exception:
+                pass
+            return sd
         except Exception:
-            pass
-        return sd
-    except Exception:
-        return {}
+            continue
+    return {}
 
 
 # 分季详情缓存：**只放进程内**，按用户要求不在设备本地建 json 文件。
@@ -6688,7 +6698,8 @@ def _hg_sd(sid):
     sd = _hg_fetch_sd(sid)
     if not sd:
         sd = {}
-        _HG_SEASON_CACHE[key] = (time.time() - 240, sd)   # 失败短缓存 60 秒
+        # 失败只缓存 5 秒：官网风控页出现率高，缓存太久会让整部剧在 App 里长时间"没数据"
+        _HG_SEASON_CACHE[key] = (time.time() - 295, sd)
         _trim_store(_HG_SEASON_CACHE, cap=256)
         return sd
     _HG_SEASON_CACHE[key] = (time.time(), sd)
@@ -8155,6 +8166,34 @@ class Spider(_BaseSpider):
     def detailContent(self, ids):
         sid = str(ids[0] if isinstance(ids, (list, tuple)) else ids)
         sid = sid.replace("hg-series-v1:", "")
+        # ===== App 直连详情优先（与 sky 版一致）=====
+        # 官网 /detail 页面约半数请求回 JS 风控页，App 后端 multi_video_detail
+        # 用同一套签名直连，0.2~0.5s 拿全量分集，不依赖 SSR。
+        app_sd = _app_series_detail(sid, {"device_id": "", "install_id": ""})
+        if app_sd and app_sd.get("vid_list"):
+            s = app_sd
+            seasons = [(0, s)]
+            vids = s.get("vid_list") or []
+            actors = [str(x.get("nickname")) for x in (s.get("celebrities") or [])
+                      if isinstance(x, dict) and x.get("nickname")]
+            play_from, play_url = [], []
+            for q, line_name in _HG_QUALITY_LINES:
+                eps = "#".join(
+                    "%d%s%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, q, "", str(v))
+                    for i, v in enumerate(vids)
+                )
+                play_from.append(line_name)
+                play_url.append(eps)
+            return {"list": [{
+                "vod_id": sid, "vod_name": str(s.get("series_name") or sid),
+                "vod_pic": str(s.get("series_cover") or ""),
+                "vod_year": "", "vod_area": "", "vod_director": "",
+                "vod_actor": ",".join(actors),
+                "vod_content": str(s.get("series_intro") or ""),
+                "vod_remarks": str(s.get("episode_right_text") or ""),
+                "vod_play_from": "$$$".join(play_from),
+                "vod_play_url": "$$$".join(play_url),
+            }]}
         s = {}
         seasons = []
         # 磁盘缓存（6 小时）：同一部剧二次进入零请求
@@ -8703,3 +8742,104 @@ def _app_search_v093(keyword, page=1):
         if len(_APP_SEARCH_CTX) > 32:
             _APP_SEARCH_CTX.clear()
     return out, has_more
+
+
+# ===== App 直连详情：/novel/player/multi_video_detail/v1（与 sky 版同源，绕开官网风控页）=====
+_APP_DETAIL_HOSTS = (
+    "https://api5-normal-sinfonlineb.fqnovel.com",
+    "https://api5-normal-sinfonlinea.fqnovel.com",
+)
+
+def _app_series_detail(sid, config=None):
+    """App 签名直连取剧集详情，返回与 _hg_sd 同结构的 sd dict；失败返回 {}。"""
+    sid = _text(sid)
+    if not sid.isdigit():
+        return {}
+    cfg = dict(config or {})
+    try:
+        dev = _v51_dev()
+        if dev.get("reg") == 1:
+            cfg.setdefault("device_id", dev.get("did") or "")
+            cfg.setdefault("install_id", dev.get("iid") or "")
+    except Exception:
+        pass
+    devices = {
+        "device_id": _text(cfg.get("device_id")), "iid": _text(cfg.get("install_id")),
+        "install_id": _text(cfg.get("install_id")),
+        "device_brand": "Redmi", "device_model": "25053RT47C",
+        "device_type": "25053RT47C", "device_manufacturer": "Xiaomi",
+        "os_version": "16", "version_name": "7.1.3.32", "ua": APP_UA,
+    }
+    if not (devices["device_id"].isdigit() and devices["iid"].isdigit()):
+        return {}
+    params = {
+        "iid": devices["install_id"], "device_id": devices["device_id"], "ac": "wifi",
+        "channel": "update_64", "aid": "8662", "app_name": "novelread",
+        "version_code": "71332", "version_name": "7.1.3.32", "device_platform": "android",
+        "os": "android", "ssmix": "a", "device_type": "25053RT47C", "device_brand": "Redmi",
+        "language": "zh", "os_api": "36", "os_version": "16", "manifest_version_code": "71332",
+        "resolution": "1280*2772", "dpi": "520", "update_version_code": "71332",
+        "host_abi": "arm64-v8a", "dragon_device_type": "phone", "pv_player": "71332",
+        "compliance_status": "0", "need_personal_recommend": "1", "player_so_load": "1",
+        "is_android_pad_screen": "0",
+    }
+    headers = {
+        "User-Agent": APP_UA, "Accept": "application/json; charset=utf-8,application/x-protobuf",
+        "x-xs-from-web": "0", "x-ss-req-ticket": str(int(time.time() * 1000)),
+        "x-tt-request-tag": "t=0;n=0", "sdk-version": "2",
+        "passport-sdk-version": "50561", "x-vc-bdturing-sdk-version": "3.7.2.cn",
+        "Content-Type": "application/json; charset=UTF-8",
+    }
+    body = {
+        "biz_param": {
+            "detail_page_version": 0, "disable_digg_stat": False,
+            "disable_video_relate_book": False, "need_all_video_definition": False,
+            "need_mp4_align": False, "screen_width_px": "900", "source": 7,
+            "use_os_player": False, "use_server_dns": False,
+        },
+        "series_id": sid,
+    }
+    data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    j = {}
+    for host in _APP_DETAIL_HOSTS:
+        try:
+            sh, su = _core_sixgod(host + "/novel/player/multi_video_detail/v1/",
+                                   params, devices, body, headers)
+            sess = requests.Session()
+            sess.trust_env = False
+            r = sess.post(su, headers=sh, data=data, timeout=15)
+            if r.status_code == 200 and r.content:
+                candidate = r.json()
+                if str(candidate.get("code", -1)) == "0":
+                    j = candidate
+                    break
+        except Exception:
+            continue
+    if not j:
+        return {}
+    vd = ((j.get("data") or {}).get(sid) or {}).get("video_data") or {}
+    if not vd:
+        return {}
+    eps = []
+    for e in (vd.get("video_list") or []):
+        if not isinstance(e, dict) or e.get("vid") is None:
+            continue
+        eps.append((e.get("vid_index") or 0, str(e.get("vid"))))
+    eps.sort(key=lambda x: x[0] if x[0] else 0)
+    vids = [v for _, v in eps if v.isdigit()]
+    if not vids:
+        return {}
+    actors = [{"nickname": str(c.get("nickname"))}
+              for c in (vd.get("celebrities") or [])
+              if isinstance(c, dict) and c.get("nickname")]
+    cnt = vd.get("episode_cnt") or len(vids)
+    return {
+        "series_id": sid,
+        "series_name": str(vd.get("series_title") or ""),
+        "series_cover": str(vd.get("series_cover") or ""),
+        "series_intro": str(vd.get("series_intro") or ""),
+        "episode_right_text": ("全%s集" % cnt) if cnt else "",
+        "episode_cnt": cnt,
+        "celebrities": actors,
+        "vid_list": vids,
+    }
