@@ -73,8 +73,33 @@ V5_SINGLE_UA = "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-A
 V5_TAB_UA_739 = "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 
 _V51_STATE = {"dev": None, "at": 0.0, "fails": 0}
+_V51_LOCK = threading.Lock()
+
 
 def _v51_dev():
+    """并发安全入口：分季探测会多线程取详情，设备注册只允许跑一次。
+
+    未加锁时 12 个线程同时注册会互相挤掉，导致部分季详情为空、分季缺季且变慢。
+    """
+    st = _V51_STATE
+    now = int(time.time() * 1000)
+    if st["dev"] and st["dev"].get("reg") == 1 and now - st["dev"].get("t", 0) < 7200000:
+        return st["dev"]
+    with _V51_LOCK:
+        now = int(time.time() * 1000)
+        if st["dev"] and st["dev"].get("reg") == 1 and now - st["dev"].get("t", 0) < 7200000:
+            return st["dev"]
+        # 注册失败时 30 秒内不再重试，避免并发线程排队重试把详情拖慢
+        if st.get("dev") and st["dev"].get("reg") != 1 and now - st.get("at", 0) < 30000:
+            return st["dev"]
+        dev = _v51_dev_uncached()
+        if dev.get("reg") != 1:
+            st["dev"] = dev
+            st["at"] = now
+        return dev
+
+
+def _v51_dev_uncached():
     """动态匿名设备注册（sha512+AES 加密 body），2 小时缓存。返回注册设备 dict。"""
     import uuid, tempfile as _tf
     now = int(time.time() * 1000)
@@ -6702,13 +6727,23 @@ def _hg_sd(sid):
         return hit[1]
     sd = {}
     try:
-        sd = _app_series_detail(sid, {"device_id": "", "install_id": ""}) or {}
+        sd = _app_series_detail(sid) or {}
     except Exception:
         sd = {}
     web = {}
-    if not sd.get("season_info") or not sd.get("vid_list"):
+    # App 详情已给出 related_album_id（映射为 season_info），正常情况不再碰官网。
+    # 只有「App 完全没剧集」或「标题带季号但 App 没给组 ID」才轻量问一次官网：
+    # 官网约半数请求回风控页，重试 4 次会把详情拖到 5 秒以上。
+    need_web = not sd.get("vid_list")
+    if sd and not sd.get("season_info"):
         try:
-            web = _hg_fetch_sd(sid) or {}
+            if _hg_season_no(sd.get("series_name") or "") > 0:
+                need_web = True
+        except Exception:
+            pass
+    if need_web:
+        try:
+            web = _hg_fetch_sd(sid, timeout=3, retries=1) or {}
         except Exception:
             web = {}
     if sd:
@@ -6907,7 +6942,9 @@ def _hg_seasons(sid, sd, budget=9.0):
             if (len(probed) < 9 and time.time() < t_end
                     and (len(_ver) >= 2 or _hg_season_no(_nm0) > 0 or bool(_main_ref))):
                 mx = max(_ver) if _ver else 1
-                for n in [x for x in range(1, mx + 2) if x not in _ver and x not in probed][:4]:
+                # 只补 1..mx 的缺口；不再探 mx+1（首搜已含全部季时会白跑一轮搜索，
+                # 这正是按季详情首次耗时的主要来源）
+                for n in [x for x in range(1, mx + 1) if x not in _ver and x not in probed][:4]:
                     probed.add(n)
                     for _kw in _hg_probe_kws(base, n, _nm0):
                         pending[ex.submit(_hg_candidates, _kw, 1,
@@ -8775,8 +8812,12 @@ def _app_series_detail(sid, config=None):
     try:
         dev = _v51_dev()
         if dev.get("reg") == 1:
-            cfg.setdefault("device_id", dev.get("did") or "")
-            cfg.setdefault("install_id", dev.get("iid") or "")
+            # 不能用 setdefault：调用方可能显式传空串，空串不会被覆盖，
+            # 结果设备参数全空、App 详情永远返回空（只能靠官网兜底，慢且易被风控）。
+            if not cfg.get("device_id"):
+                cfg["device_id"] = dev.get("did") or ""
+            if not cfg.get("install_id"):
+                cfg["install_id"] = dev.get("iid") or ""
     except Exception:
         pass
     devices = {
@@ -8849,6 +8890,18 @@ def _app_series_detail(sid, config=None):
               for c in (vd.get("celebrities") or [])
               if isinstance(c, dict) and c.get("nickname")]
     cnt = vd.get("episode_cnt") or len(vids)
+    # App 详情不带官网那种 season_info，但 related_album_id 就是同一个分季组 ID
+    # （sky 版也是这么用的）；映射过去后详情和分季都不必再等官网风控重试。
+    album = str(vd.get("related_album_id") or "")
+    season_idx = vd.get("season_index")
+    si = {}
+    if album:
+        si["series_group_id"] = album
+    if season_idx:
+        try:
+            si["season_index"] = int(season_idx)
+        except Exception:
+            pass
     return {
         "series_id": sid,
         "series_name": str(vd.get("series_title") or ""),
@@ -8858,4 +8911,5 @@ def _app_series_detail(sid, config=None):
         "episode_cnt": cnt,
         "celebrities": actors,
         "vid_list": vids,
+        "season_info": si,
     }
