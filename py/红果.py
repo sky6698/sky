@@ -6690,14 +6690,38 @@ def _hg_disk_save(all_data):
 
 
 def _hg_sd(sid):
-    """单部详情：进程缓存 300s → 磁盘缓存 6h → 网络单次请求。"""
+    """单部详情：App 直连取全量剧集 → 官网补 season_info（分季）→ 进程缓存 300s。
+
+    App 后端 multi_video_detail 不受官网 JS 风控页影响、一次拿全量分集；
+    但它没有 season_info（分季必需），所以再从官网详情补这一个字段。
+    官网拿不到 season_info 时仍按单季返回，线路逻辑不变。
+    """
     key = u"sd:" + str(sid)
     hit = _HG_SEASON_CACHE.get(key)
     if hit and time.time() - hit[0] < 300:
         return hit[1]
-    sd = _hg_fetch_sd(sid)
-    if not sd:
+    sd = {}
+    try:
+        sd = _app_series_detail(sid, {"device_id": "", "install_id": ""}) or {}
+    except Exception:
         sd = {}
+    web = {}
+    if not sd.get("season_info") or not sd.get("vid_list"):
+        try:
+            web = _hg_fetch_sd(sid) or {}
+        except Exception:
+            web = {}
+    if sd:
+        # 用官网详情补分季字段（App 详情不带 season_info）
+        if web.get("season_info") and not sd.get("season_info"):
+            sd["season_info"] = web["season_info"]
+        for f in ("episode_right_text", "series_intro", "series_cover",
+                  "series_name", "celebrities"):
+            if not sd.get(f) and web.get(f):
+                sd[f] = web[f]
+    else:
+        sd = web or {}
+    if not sd:
         # 失败只缓存 5 秒：官网风控页出现率高，缓存太久会让整部剧在 App 里长时间"没数据"
         _HG_SEASON_CACHE[key] = (time.time() - 295, sd)
         _trim_store(_HG_SEASON_CACHE, cap=256)
@@ -6708,9 +6732,28 @@ def _hg_sd(sid):
 
 
 def _hg_candidates(kw, pages=2, deadline=None):
-    """站内搜索取候选 (sid, name)，只认 query 参数，看 hasMore 翻页。"""
+    """站内搜索取候选 (sid, name)。App 搜索优先（官网搜索已失效），失败回落官网。"""
     out = []
     seen = set()
+    # App 搜索是真网可用的候选来源；分季发现全靠它（官网 /api/search 恒空）。
+    # 注意 _app_search_v093 定义在文件末尾（模块级），运行时调用无顺序问题。
+    # 分季调用不能污染用户搜索的翻页游标，调用前后保护 _APP_SEARCH_CTX。
+    _ctx_backup = dict(_APP_SEARCH_CTX)
+    try:
+        items, _more = _app_search_v093(kw, 1)
+        for it in (items or []):
+            sid = str(it.get("vod_id") or "")
+            name = str(it.get("vod_name") or "")
+            if sid.isdigit() and sid not in seen:
+                seen.add(sid)
+                out.append((sid, name))
+    except Exception:
+        pass
+    finally:
+        _APP_SEARCH_CTX.clear()
+        _APP_SEARCH_CTX.update(_ctx_backup)
+    if out:
+        return out
     for pg in range(1, pages + 1):
         if deadline is not None and time.time() > deadline:
             break
@@ -8166,34 +8209,7 @@ class Spider(_BaseSpider):
     def detailContent(self, ids):
         sid = str(ids[0] if isinstance(ids, (list, tuple)) else ids)
         sid = sid.replace("hg-series-v1:", "")
-        # ===== App 直连详情优先（与 sky 版一致）=====
-        # 官网 /detail 页面约半数请求回 JS 风控页，App 后端 multi_video_detail
-        # 用同一套签名直连，0.2~0.5s 拿全量分集，不依赖 SSR。
-        app_sd = _app_series_detail(sid, {"device_id": "", "install_id": ""})
-        if app_sd and app_sd.get("vid_list"):
-            s = app_sd
-            seasons = [(0, s)]
-            vids = s.get("vid_list") or []
-            actors = [str(x.get("nickname")) for x in (s.get("celebrities") or [])
-                      if isinstance(x, dict) and x.get("nickname")]
-            play_from, play_url = [], []
-            for q, line_name in _HG_QUALITY_LINES:
-                eps = "#".join(
-                    "%d%s%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, q, "", str(v))
-                    for i, v in enumerate(vids)
-                )
-                play_from.append(line_name)
-                play_url.append(eps)
-            return {"list": [{
-                "vod_id": sid, "vod_name": str(s.get("series_name") or sid),
-                "vod_pic": str(s.get("series_cover") or ""),
-                "vod_year": "", "vod_area": "", "vod_director": "",
-                "vod_actor": ",".join(actors),
-                "vod_content": str(s.get("series_intro") or ""),
-                "vod_remarks": str(s.get("episode_right_text") or ""),
-                "vod_play_from": "$$$".join(play_from),
-                "vod_play_url": "$$$".join(play_url),
-            }]}
+        # App 直连只作为 _hg_sd 的数据源（见 _hg_sd），线路组装仍走下面的按季逻辑。
         s = {}
         seasons = []
         # 磁盘缓存（6 小时）：同一部剧二次进入零请求
