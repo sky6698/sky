@@ -21,6 +21,20 @@ CCTV17,http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-17-HQ/G_CCTV-17-HQ
 中国教育2台,http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CETV-2/G_CETV-2.m3u8
 中国教育4台,http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CETV-4/G_CETV-4.m3u8
 
+CCTV1,http://36.110.54.118:866/hls/1/index.m3u8
+CCTV2,http://36.110.54.118:866/hls/2/index.m3u8
+CCTV3,http://36.110.54.118:866/hls/3/index.m3u8
+CCTV4,http://36.110.54.118:866/hls/4/index.m3u8
+CCTV5,http://36.110.54.118:866/hls/5/index.m3u8
+CCTV6,http://36.110.54.118:866/hls/6/index.m3u8
+CCTV7,http://36.110.54.118:866/hls/7/index.m3u8
+CCTV9,http://36.110.54.118:866/hls/9/index.m3u8
+CCTV10,http://36.110.54.118:866/hls/10/index.m3u8
+CCTV12,http://36.110.54.118:866/hls/11/index.m3u8
+CCTV14,http://36.110.54.118:866/hls/12/index.m3u8
+CCTV5+,http://36.110.54.118:866/hls/13/index.m3u8
+CETV-1,http://36.110.54.118:866/hls/37/index.m3u8
+
 CCTV1,https://mursor.ottiptv.cc/mcp/cctv1.m3u8?userid=8435283477&sign=774239bec46019c0cf6831237d948770ef222722b50f4ebcf836761dc0e3174331b3d00aa8c1717bd59f2c2f45efbe36cfc8d062791c842f44330eafc3274021950544a65bfbbfc4be884f8194&auth_token=ce8a9ab069df5cb8806ad0f5f5ff8f9a
 CCTV2,https://mursor.ottiptv.cc/mcp/cctv2.m3u8?userid=8435283477&sign=5d99270246456f0016da0ae92ff9622a713bfcfce458ae4c7deb7331bea512028ae9347eace9176b5c904610dacd85491868ec6c468ee7674052a1a1b568576d5e8b6e12da83467305747fd046&auth_token=ce8a9ab069df5cb8806ad0f5f5ff8f9a
 CCTV3,https://mursor.ottiptv.cc/mcp/cctv3.m3u8?userid=8435283477&sign=1b250c56ca98c38a554eafab65161919f95d43d68376bc8e63d98ea1d54c98b401dfd42b7324faeaa9a8638e00550e94ad64764ad37d1917d9da44ee27b88d419e7983414586bf1e9d9c00677b&auth_token=ce8a9ab069df5cb8806ad0f5f5ff8f9a
@@ -112,7 +126,16 @@ CCTV8k,https://goodiptv.club/mcp/cctv8k.m3u8?userid=8435283477&sign=b5e424f094d3
 厦门卫视,http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_XIAMEN/G_XIAMEN.m3u8
 深圳卫视,http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8
 
-
+湖南卫视,http://36.110.54.118:866/hls/24/index.m3u8
+湖北卫视,http://36.110.54.118:866/hls/30/index.m3u8
+江苏卫视,http://36.110.54.118:866/hls/27/index.m3u8
+广东卫视,http://36.110.54.118:866/hls/32/index.m3u8
+北京卫视,http://36.110.54.118:866/hls/14/index.m3u8
+东方卫视,http://36.110.54.118:866/hls/28/index.m3u8
+深圳卫视,http://36.110.54.118:866/hls/26/index.m3u8
+黑龙江卫视,http://36.110.54.118:866/hls/25/index.m3u8
+山东卫视,http://36.110.54.118:866/hls/33/index.m3u8
+金鹰纪实,http://36.110.54.118:866/hls/38/index.m3u8
 
 河南卫视,https://mursor.ottiptv.cc/mcp/henan.m3u8?userid=8435283477&sign=ce89ddcf0dedddb01c61f083a30a14765d6e70796c696068c075dc57d3b47c16659f184fdc0e42bcc44070ba00367f1d783cb5349c49e9d4320ec5325555625871b31c2cf9dd8d8243d30f8a56&auth_token=ce8a9ab069df5cb8806ad0f5f5ff8f9a
 北京卫视,https://mursor.ottiptv.cc/mcp/beijing.m3u8?userid=8435283477&sign=1490f8674d98284452833b1e3454fa73feafb1c3841d06fe3a0929ce5357ff00919f48c2726476de87b64de66bb1ca2796bb483e1a6006a44ec00db73aa702ea276b915432827eeb0e9f3c5076b314&auth_token=ce8a9ab069df5cb8806ad0f5f5ff8f9a
