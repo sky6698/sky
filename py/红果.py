@@ -6877,6 +6877,11 @@ def _hg_seasons(sid, sd, budget=9.0):
     if not gid:
         return [(0, sd)]
     base = _hg_base_name(sd.get("series_name") or u"")
+    if not base and gid:
+        # 「归墟第二季」这类短基名（剥掉季号不足 4 字）原先直接返回单季，
+        # 导致标题带季号、同组有其它季仍只出画质线路。有 series_group_id 时
+        # 用剥季号后的短名继续搜候选，靠组 ID 校验剔除同名诱饵即可。
+        base = _HG_SEASON_RE.sub(u"", sd.get("series_name") or u"").strip(u"：:·-—_ 　")
     if not base:
         return [(0, sd)]
     t_end = time.time() + budget
