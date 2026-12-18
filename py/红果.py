@@ -7676,9 +7676,140 @@ def _dm_query(device_id: str) -> str:
     ) % device_id
 
 
+# 弹幕主机：lq 曾回 110001，sinfonlinea/b + hl 仍可用（对齐 v0.16.36 / 0.9.3-beta.5）
+_DM_HOSTS = ("api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com",
+             "api5-normal-lq.fqnovel.com", "api5-normal-hl.fqnovel.com")
+_DM_SIX = {"on": True}   # 六神完整签名（新版接口只认这套；老手搓签名作兜底）
+
+
+def _dm_parse_rows(data) -> tuple[list, dict, dict]:
+    """统一解析弹幕响应里的 data_list / common_list_info / extra。"""
+    payload_data = (data or {}).get("data") if isinstance(data, Mapping) else None
+    payload_data = payload_data if isinstance(payload_data, Mapping) else {}
+    items = []
+    for row in payload_data.get("data_list") or []:
+        if not isinstance(row, Mapping):
+            continue
+        comment = row.get("comment") or {}
+        common = (comment.get("common") or {}) if isinstance(comment, Mapping) else {}
+        text = str(((common.get("content") or {}).get("text")) or "").strip()
+        if not text:
+            continue
+        expand = (comment.get("expand") or {}) if isinstance(comment, Mapping) else {}
+        offset = expand.get("offset_time")
+        if offset is None:
+            offset = expand.get("offset")
+        try:
+            offset_ms = int(offset or 0)
+        except (TypeError, ValueError):
+            offset_ms = 0
+        stat = (comment.get("stat") or {}) if isinstance(comment, Mapping) else {}
+        items.append({
+            "text": text,
+            "ms": max(0, offset_ms),
+            "like": _int(stat.get("digg_count")),
+            "role": _int(expand.get("playlet_role_type")),
+        })
+    info = payload_data.get("common_list_info") or {}
+    extra = payload_data.get("extra") or {}
+    return items, info if isinstance(info, Mapping) else {}, extra if isinstance(extra, Mapping) else {}
+
+
+def _dm_page_six(vid: str, series_id: str, start_ms: int, device_id: str,
+                 install_id: str = "") -> tuple[list, dict, dict]:
+    """新版弹幕：六神完整签名 + 新版 body/headers（0.16.36 同源）。失败返回空让调用方回落。"""
+    did = str(device_id or "")
+    iid = str(install_id or "")
+    # 路由 /hg_dm 有时不带 did/iid（老壳、切集），此时用当前进程已注册设备补齐，
+    # 否则空身份会被网关压低弹幕子集数量甚至回空。
+    if not (did.isdigit() and iid.isdigit()):
+        try:
+            _sd, _si = _dm_stream_device()
+            if not did.isdigit():
+                did = str(_sd or "")
+            if not iid.isdigit():
+                iid = str(_si or "")
+        except Exception:
+            pass
+    payload = {
+        "comment_source": 601, "server_channel": 1000,
+        "group_id": str(vid), "group_type": 30, "comment_type": 20, "sort": 1,
+        "business_param": {
+            "book_id": str(series_id), "start_offset_time": int(start_ms),
+            "playlet_item_duration": 0, "need_danmaku_guide_type": [1, 3, 4, 2],
+        },
+        "count": 90, "cursor": "", "aid": 8662, "compliance_status": 0,
+    }
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    devices = {
+        "device_id": did, "iid": iid, "install_id": iid,
+        "device_brand": "Redmi", "device_model": "25053RT47C",
+        "device_type": "25053RT47C", "device_manufacturer": "Xiaomi",
+        "os_version": "16", "version_name": "7.4.3.32", "ua": APP_UA,
+    }
+    params = {
+        "aid": "8662", "app_name": "novelread",
+        "version_code": "74332", "version_name": "7.4.3.32",
+        "manifest_version_code": "74332", "update_version_code": "74332",
+        "channel": "update_64", "device_platform": "android", "os": "android",
+        "ssmix": "a", "device_type": "25053RT47C", "device_brand": "Redmi",
+        "language": "zh", "os_api": "36", "os_version": "16",
+        "resolution": "1280*2772", "dpi": "520", "ac": "wifi",
+        "device_id": did, "iid": iid,
+        "_rticket": str(int(time.time() * 1000)),
+    }
+    headers = {
+        "content-type": "application/json; charset=utf-8",
+        "user-agent": APP_UA, "accept": "application/json",
+        "comment-source": "601", "server-channel": "1000",
+        "x-xs-from-web": "0", "sdk-version": "2",
+    }
+    sess = requests.Session()
+    sess.trust_env = False
+    global _DM_POST_LAST
+    with _DM_POST_LOCK:
+        _gap = _DM_MIN_GAP - (time.time() - _DM_POST_LAST)
+        if _gap > 0:
+            try:
+                time.sleep(_gap)
+            except Exception:
+                pass
+        _DM_POST_LAST = time.time()
+    for host in _DM_HOSTS:
+        try:
+            base = "https://%s/novel/commentapi/comment/list/%s/v1/" % (host, vid)
+            sh, su = _core_sixgod(base, params, devices, body, headers)
+            response = sess.post(su, headers=sh, data=body, timeout=20)
+            data = _json_response(response)
+            if not isinstance(data, Mapping):
+                continue
+            # 上游错误码可能是大写 Code（老代码只读小写 code，把风控误当空数据）
+            code = data.get("code", data.get("Code"))
+            try:
+                code = int(code or 0)
+            except (TypeError, ValueError):
+                continue
+            if code != 0:
+                continue
+            return _dm_parse_rows(data)
+        except Exception:
+            continue
+    global _DM_LAST_ERR
+    _DM_LAST_ERR = "六神签名弹幕请求全部失败（110001/空正文）"
+    return [], {}, {}
+
+
 def _dm_page(vid: str, series_id: str, start_ms: int, device_id: str,
              install_id: str = "") -> tuple[list, dict, dict]:
-    """取一个时间窗的弹幕，返回 (items, common_list_info, extra)。"""
+    """取一个时间窗的弹幕，返回 (items, common_list_info, extra)。
+
+    新版接口只认六神完整签名（老手搓 argus/ladon 恒回 Code 110001）；
+    六神全失败时回落老签名路径兜底。
+    """
+    if _DM_SIX.get("on"):
+        items, info, extra = _dm_page_six(vid, series_id, start_ms, device_id, install_id)
+        if items or (info and info.get("has_more")):
+            return items, info, extra
     payload = {
         "business_param": {
             "book_id": str(series_id),
@@ -7715,37 +7846,11 @@ def _dm_page(vid: str, series_id: str, start_ms: int, device_id: str,
         _DM_POST_LAST = time.time()
     response = sess.post(url, data=body, headers=headers, timeout=20)
     data = _json_response(response)
-    if isinstance(data, Mapping) and data.get("code") not in (0, None):
-        raise HongguoPluginError("弹幕接口 code=%s %s" % (data.get("code"), data.get("message") or ""))
-    payload_data = (data or {}).get("data") if isinstance(data, Mapping) else None
-    payload_data = payload_data if isinstance(payload_data, Mapping) else {}
-    items = []
-    for row in payload_data.get("data_list") or []:
-        if not isinstance(row, Mapping):
-            continue
-        comment = row.get("comment") or {}
-        common = (comment.get("common") or {}) if isinstance(comment, Mapping) else {}
-        text = str(((common.get("content") or {}).get("text")) or "").strip()
-        if not text:
-            continue
-        expand = (comment.get("expand") or {}) if isinstance(comment, Mapping) else {}
-        offset = expand.get("offset_time")
-        if offset is None:
-            offset = expand.get("offset")
-        try:
-            offset_ms = int(offset or 0)
-        except (TypeError, ValueError):
-            offset_ms = 0
-        stat = (comment.get("stat") or {}) if isinstance(comment, Mapping) else {}
-        items.append({
-            "text": text,
-            "ms": max(0, offset_ms),
-            "like": _int(stat.get("digg_count")),
-            "role": _int(expand.get("playlet_role_type")),
-        })
-    info = payload_data.get("common_list_info") or {}
-    extra = payload_data.get("extra") or {}
-    return items, info if isinstance(info, Mapping) else {}, extra if isinstance(extra, Mapping) else {}
+    if isinstance(data, Mapping):
+        code = data.get("code", data.get("Code"))
+        if code not in (0, None):
+            raise HongguoPluginError("弹幕接口 code=%s %s" % (code, data.get("message") or data.get("Message") or ""))
+    return _dm_parse_rows(data)
 
 
 def _dm_fetch(vid: str, series_id: str, device_id: str, install_id: str = "") -> list:
