@@ -6520,6 +6520,13 @@ def _acc_reservations(online=True):
 # normalizePlayInfo -> parseDanmakuUrls 会递归收集所有 key 含 danmaku 的值。
 _DM_ENABLED = True
 _DM_HOST = "api5-normal-lq.fqnovel.com"
+# 新版弹幕接口只认六神完整签名；老手搓 argus/ladon 恒回 Code 110001。
+_DM_HOSTS = ("api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com",
+             "api5-normal-lq.fqnovel.com", "api5-normal-hl.fqnovel.com")
+_DM_SIX = {"on": True}
+_DM_MIN_GAP = 0.28          # 两次弹幕请求最小间隔，削峰防网关限流
+_DM_POST_LOCK = threading.Lock()
+_DM_POST_LAST = 0.0
 _DM_WINDOW_MS = 30000       # 每个取数窗口(毫秒)
 _DM_MAX_WINDOWS = 24        # 24 窗 = 12 分钟, 短剧整集足够
 _DM_PAGE_SIZE = 90          # 上游单页上限, 再大不回更多
@@ -6692,8 +6699,125 @@ def _dm_device_id() -> str:
     return did
 
 
+def _dm_parse_rows(data) -> tuple[list, dict]:
+    """统一解析弹幕响应的 data_list / extra（六神与老签名共用）。"""
+    block = data.get("data") if isinstance(data, Mapping) else None
+    block = block if isinstance(block, Mapping) else {}
+    items = []
+    for row in block.get("data_list") or []:
+        if not isinstance(row, Mapping):
+            continue
+        comment = row.get("comment")
+        comment = comment if isinstance(comment, Mapping) else {}
+        common = comment.get("common")
+        common = common if isinstance(common, Mapping) else {}
+        content = common.get("content")
+        content = content if isinstance(content, Mapping) else {}
+        text = _text(content.get("text")).strip()
+        if not text:
+            continue
+        expand = comment.get("expand")
+        expand = expand if isinstance(expand, Mapping) else {}
+        offset = expand.get("offset_time")
+        if offset is None:
+            offset = expand.get("offset")
+        try:
+            ms = max(0, int(offset or 0))
+        except (TypeError, ValueError):
+            ms = 0
+        items.append({"text": text, "ms": ms})
+    extra = block.get("extra")
+    return items, (extra if isinstance(extra, Mapping) else {})
+
+
+def _dm_page_six(vid: str, sid: str, start_ms: int, device_id: str) -> tuple[list, dict]:
+    """六神完整签名取一个时间窗弹幕（0.16.36 同源），失败返回空由调用方回落。"""
+    did = str(device_id or "")
+    iid = ""
+    try:
+        dev = _v51_dev()
+        if not did.isdigit():
+            did = str(dev.get("did") or "")
+        iid = str(dev.get("iid") or "")
+    except Exception:
+        pass
+    if not (did.isdigit() and iid.isdigit()):
+        return [], {}
+    payload = {
+        "comment_source": 601, "server_channel": 1000,
+        "group_id": str(vid), "group_type": 30, "comment_type": 20, "sort": 1,
+        "business_param": {
+            "book_id": str(sid), "start_offset_time": int(start_ms),
+            "playlet_item_duration": 0, "need_danmaku_guide_type": [1, 3, 4, 2],
+        },
+        "count": _DM_PAGE_SIZE, "cursor": "", "aid": 8662, "compliance_status": 0,
+    }
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    devices = {
+        "device_id": did, "iid": iid, "install_id": iid,
+        "device_brand": "Redmi", "device_model": "25053RT47C",
+        "device_type": "25053RT47C", "device_manufacturer": "Xiaomi",
+        "os_version": "16", "version_name": "7.4.3.32", "ua": APP_UA,
+    }
+    params = {
+        "aid": "8662", "app_name": "novelread",
+        "version_code": "74332", "version_name": "7.4.3.32",
+        "manifest_version_code": "74332", "update_version_code": "74332",
+        "channel": "update_64", "device_platform": "android", "os": "android",
+        "ssmix": "a", "device_type": "25053RT47C", "device_brand": "Redmi",
+        "language": "zh", "os_api": "36", "os_version": "16",
+        "resolution": "1280*2772", "dpi": "520", "ac": "wifi",
+        "device_id": did, "iid": iid,
+        "_rticket": str(int(time.time() * 1000)),
+    }
+    headers = {
+        "content-type": "application/json; charset=utf-8",
+        "user-agent": APP_UA, "accept": "application/json",
+        "comment-source": "601", "server-channel": "1000",
+        "x-xs-from-web": "0", "sdk-version": "2",
+    }
+    sess = requests.Session()
+    sess.trust_env = False
+    global _DM_POST_LAST
+    with _DM_POST_LOCK:
+        _gap = _DM_MIN_GAP - (time.time() - _DM_POST_LAST)
+        if _gap > 0:
+            try:
+                time.sleep(_gap)
+            except Exception:
+                pass
+        _DM_POST_LAST = time.time()
+    for host in _DM_HOSTS:
+        try:
+            base = "https://%s/novel/commentapi/comment/list/%s/v1/" % (host, vid)
+            sh, su = _core_sixgod(base, params, devices, body, headers)
+            response = sess.post(su, headers=sh, data=body, timeout=20)
+            data = _json_response(response)
+            if not isinstance(data, Mapping):
+                continue
+            # 上游错误码可能是大写 Code（老代码只读小写 code，把风控误当空数据）
+            code = data.get("code", data.get("Code"))
+            try:
+                code = int(code or 0)
+            except (TypeError, ValueError):
+                continue
+            if code != 0:
+                continue
+            return _dm_parse_rows(data)
+        except Exception:
+            continue
+    return [], {}
+
+
 def _dm_page(vid: str, sid: str, start_ms: int, device_id: str) -> tuple[list, dict]:
-    """取一个 30s 窗口的弹幕, 返回 (items, extra)。"""
+    """取一个 30s 窗口的弹幕, 返回 (items, extra)。六神优先，老签名兜底。"""
+    if _DM_SIX.get("on"):
+        try:
+            items, extra = _dm_page_six(vid, sid, start_ms, device_id)
+            if items:
+                return items, extra
+        except Exception:
+            pass
     payload = {
         "business_param": {
             "book_id": str(sid),
@@ -6723,36 +6847,11 @@ def _dm_page(vid: str, sid: str, start_ms: int, device_id: str) -> tuple[list, d
     data = _json_response(response)
     if not isinstance(data, Mapping):
         raise HongguoPluginError("弹幕接口返回非 JSON")
-    code = data.get("code")
+    # 上游拒绝时给的是大写 Code，老代码只读小写 code 会把风控误当"没弹幕"
+    code = data.get("code", data.get("Code"))
     if code not in (0, "0", None):
         raise HongguoPluginError("弹幕接口 code=%s %s" % (code, data.get("message") or ""))
-    block = data.get("data")
-    block = block if isinstance(block, Mapping) else {}
-    items = []
-    for row in block.get("data_list") or []:
-        if not isinstance(row, Mapping):
-            continue
-        comment = row.get("comment")
-        comment = comment if isinstance(comment, Mapping) else {}
-        common = comment.get("common")
-        common = common if isinstance(common, Mapping) else {}
-        content = common.get("content")
-        content = content if isinstance(content, Mapping) else {}
-        text = _text(content.get("text")).strip()
-        if not text:
-            continue
-        expand = comment.get("expand")
-        expand = expand if isinstance(expand, Mapping) else {}
-        offset = expand.get("offset_time")
-        if offset is None:
-            offset = expand.get("offset")
-        try:
-            ms = max(0, int(offset or 0))
-        except (TypeError, ValueError):
-            ms = 0
-        items.append({"text": text, "ms": ms})
-    extra = block.get("extra")
-    return items, (extra if isinstance(extra, Mapping) else {})
+    return _dm_parse_rows(data)
 
 
 def _dm_fetch(vid: str, sid: str, device_id: str) -> list:
