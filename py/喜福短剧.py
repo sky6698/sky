@@ -219,7 +219,41 @@ class Spider(Spider):
         return result
 
     def searchContentPage(self, key, quick, pg):
-        pass
+        """官方前端无搜索接口（web/v1 下无 search 路由），用全量列表本地过滤。"""
+        result = {"list": [], "page": 1, "pagecount": 1, "limit": 90, "total": 0}
+        key = str(key or '').strip()
+        if not key:
+            return result
+        try:
+            # 全库仅 182 部，一次拉全再按标题/别名/分类匹配
+            r = requests.get(url=f'{xurl}/web/v1/drama/list',
+                             params={'pageSize': 1000, 'currentPage': 1}, headers=headerx, timeout=15)
+            r.encoding = "utf-8"
+            data = ((r.json().get('data') or {}).get('data')) or []
+        except Exception:
+            data = []
+        kws = [w for w in re.split(r'\s+', key) if w]
+        low = key.lower()
+        hits = []
+        for vod in data:
+            if not isinstance(vod, dict):
+                continue
+            title = str(vod.get('title') or '')
+            alias = str(vod.get('alias') or '')
+            cats = ' '.join(str(x) for x in (vod.get('categories') or []))
+            hay = (title + ' ' + alias + ' ' + cats)
+            ok = low in hay.lower() or all(w.lower() in hay.lower() for w in kws)
+            if not ok:
+                continue
+            hits.append({
+                "vod_id": f"{vod.get('albumId')}@{vod.get('total', 1)}",
+                "vod_name": title,
+                "vod_pic": str(vod.get('coverUrl') or ''),
+                "vod_remarks": f"🌷共{vod.get('total', '暂无备注')}集",
+            })
+        result['list'] = hits
+        result['total'] = len(hits)
+        return result
 
     def searchContent(self, key, quick, pg="1"):
         return self.searchContentPage(key, quick, '1')

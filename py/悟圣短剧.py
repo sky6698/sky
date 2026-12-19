@@ -266,7 +266,57 @@ class Spider(Spider):
         return result
 
     def searchContentPage(self, key, quick, pg):
-        pass
+        """novel-api 搜索端点被 safe filter(-6001) 拦，改用首页各分类全量列表本地过滤。"""
+        result = {"list": [], "page": 1, "pagecount": 1, "limit": 90, "total": 0}
+        key = str(key or '').strip()
+        if not key:
+            return result
+        url = f"{xurl}/novel-api/app/pageModel/getResourceById"
+        cids = ["1287", "1288", "1289", "1290", "1291"]
+        catalog = []
+        for cid in cids:
+            params = {
+                "productId": "2a8c14d1-72e7-498b-af23-381028eb47c0",
+                "vestId": "2be070e0-c824-4d0e-a67a-8f688890cadb",
+                "channel": "oppo19", "osType": "android", "version": "20",
+                "token": "202509271001001446030204698626",
+                "resourceId": cid, "pageNum": "1", "pageSize": "50",
+            }
+            try:
+                r = requests.get(url=url, headers=headerx, params=params, timeout=12)
+                r.encoding = "utf-8"
+                catalog.extend(((r.json().get('data') or {}).get('datalist')) or [])
+            except Exception:
+                continue
+        kws = [w for w in re.split(r'\s+', key) if w]
+        low = key.lower()
+        hits = []
+        seen = set()
+        for vod in catalog:
+            if not isinstance(vod, dict):
+                continue
+            name = str(vod.get('name') or '')
+            intro = str(vod.get('introduction') or '')
+            if not name:
+                continue
+            vid = str(vod.get('id') or '')
+            if vid and vid in seen:
+                continue
+            if vid:
+                seen.add(vid)
+            hay = name + ' ' + intro
+            ok = low in hay.lower() or all(w.lower() in hay.lower() for w in kws)
+            if not ok:
+                continue
+            hits.append({
+                "vod_id": f"{vid}@{intro}",
+                "vod_name": name,
+                "vod_pic": str(vod.get('icon') or ''),
+                "vod_remarks": f"{vod.get('heat', '')}万播放",
+            })
+        result['list'] = hits
+        result['total'] = len(hits)
+        return result
 
     def searchContent(self, key, quick, pg="1"):
         return self.searchContentPage(key, quick, '1')
