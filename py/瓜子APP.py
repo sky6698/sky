@@ -30,6 +30,7 @@ import base64
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import ssl
@@ -37,6 +38,7 @@ import string
 import time
 import urllib.parse
 import urllib.request
+import urllib.error
 
 try:
     from base.spider import Spider as _Spider
@@ -64,7 +66,11 @@ HOSTS = [
 ]
 UA = 'okhttp/3.12.0'
 PLAY_UA = 'Lavf/57.83.100'
-DEVICE_KEY = 'Xk7Qm2Zr9TpW4nJc8VbY'      # 固定设备号：重启后 signIn 能拿回同一个免费账号
+# 旧版固定设备号绑定的免费账号已被上游降级：showOne 恒回通用试看 m3u8
+# (app.wanglaoshi.xn--fiqs8s/hls/index.m3u8)，而非 vd.wmvbo.com 正片直链。
+# 对齐能播的 JS 版：每台设备随机 40 位大写 hex 设备号，signIn→signUp 注册，状态落盘复用。
+LEGACY_DEVICE_KEY = 'Xk7Qm2Zr9TpW4nJc8VbY'
+AUTH_FILE = 'guazi_app_auth.json'
 OLD_KEY = 'aLFBMWpxBrIDAD1Si/KVvm41'
 VER = '3.0.4.8'
 VERSION = '2606029'
@@ -93,11 +99,74 @@ def rnd16(n=16):
     return ''.join(random.choice(pool) for _ in range(n))
 
 
+def _new_device_key():
+    """对齐 JS 版 crypto.randomBytes(20).toString('hex').toUpperCase()"""
+    return ''.join(random.choice('0123456789ABCDEF') for _ in range(40))
+
+
+def _auth_path():
+    try:
+        base = os.path.dirname(os.path.abspath(__file__))
+    except Exception:
+        base = os.getcwd()
+    return os.path.join(base, AUTH_FILE)
+
+
+def _load_auth():
+    try:
+        with open(_auth_path(), 'r', encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_auth(spider):
+    try:
+        with open(_auth_path(), 'w', encoding='utf-8') as f:
+            json.dump({'device_key': spider._device_key, 'token': spider._token,
+                       'token_id': spider._token_id, 'token_ts': spider._token_ts}, f)
+    except Exception:
+        pass
+
+
 CATES = [('电影', '1'), ('电视剧', '2'), ('综艺', '3'), ('动漫', '4'), ('短剧', '64')]
 
 
 # 分类默认二级子类（服务端 sub 参数）
 DEFAULT_SUB = {'1': '5', '2': '12', '4': '30', '3': '22', '64': ''}
+
+# 对齐能播的 JS 版（03_guazi.js）：show 接口档位从高到低，play id 带完整 param
+RES_ORDER = ('3840', '2160', '1080', '720', '480', '360', '240')
+
+
+def _clean_title(title):
+    """对齐 JS 版 Xvt()：标题里的 $ 换空格、去掉尖括号、压缩空白。"""
+    return re.sub(r'\s+', ' ', str(title or '').replace('$', ' ').replace('<', '').replace('>', '')).strip()
+
+
+def _parse_play_id(pid):
+    """解析 play id，兼容 JS 版「标题$完整param&_client_ts=…||档位@档位」和旧版「vurl_id|分辨率|vod_id」。"""
+    text = str(pid or '')
+    if '$' in text:
+        body, _, tail = text.split('$', 1)[1].partition('||')
+        params = {}
+        for kv in body.split('&'):
+            if '=' not in kv:
+                continue
+            k, v = kv.split('=', 1)
+            if k:
+                params[k] = urllib.parse.unquote(v)
+        if params.get('vod_d_id') and not params.get('vod_id'):
+            params['vod_id'] = params.pop('vod_d_id')
+        else:
+            params.pop('vod_d_id', None)
+        tiers = tail.split('@') if tail else []
+        return params, tiers
+    parts = text.split('|')
+    return ({'vurl_id': parts[0],
+             'resolution': parts[1] if len(parts) > 1 else '1080',
+             'vod_id': parts[2] if len(parts) > 2 else ''}, [])
 
 FILTERS = {
     'area': [('全部', '0'), ('大陆', '大陆'), ('香港', '香港'), ('台湾', '台湾'),
@@ -342,10 +411,12 @@ class Spider(_Spider):
     _host_idx = 0
     _host = HOSTS[0]
     _device_id = '864150601234'
+    _device_key = ''
     _token = ''
     _token_id = ''
     _token_ts = 0
     _play_ref = DEFAULT_PLAY_REF
+    _play_ref_loaded = False
 
     def init(self, extend=''):
         self.extend = extend or ''
@@ -353,10 +424,16 @@ class Spider(_Spider):
         self._host_idx = 0
         self._host = HOSTS[0]
         self._device_id = str(864150060000 + random.randint(0, 9999))
-        self._token = ''
-        self._token_id = ''
-        self._token_ts = 0
+        auth = _load_auth()
+        self._device_key = str(auth.get('device_key') or '') or _new_device_key()
+        self._token = str(auth.get('token') or '')
+        self._token_id = str(auth.get('token_id') or '')
+        try:
+            self._token_ts = float(auth.get('token_ts') or 0)
+        except (TypeError, ValueError):
+            self._token_ts = 0
         self._play_ref = DEFAULT_PLAY_REF
+        self._play_ref_loaded = False
         try:
             self._ensure()
         except Exception:
@@ -421,22 +498,50 @@ class Spider(_Spider):
             self.log('瓜子 %s 失败 %s' % (path, last))
         return {}
 
-    def _ensure(self):
-        """设备注册/登录，拿免费 token（30 分钟有效）"""
-        if self._token and time.time() - self._token_ts < 1500:
-            return self._token
-        # 先 signIn（设备号固定，通常已注册）；失败再 signUp 注册
+    def _login(self):
+        """signIn→signUp 注册/登录（对齐 JS 版 $q / VVt，单域名快速切换）"""
         for name, payload in (
-                ('signIn', {'new_key': DEVICE_KEY, 'old_key': OLD_KEY}),
-                ('signUp', {'new_key': DEVICE_KEY, 'old_key': OLD_KEY,
+                ('signIn', {'new_key': self._device_key, 'old_key': OLD_KEY}),
+                ('signUp', {'new_key': self._device_key, 'old_key': OLD_KEY,
                             'phone_type': 1, 'code': ''})):
-            d = self._raw('/App/Authentication/Device/%s' % name, payload, '')
+            d = self._raw('/App/Authentication/Device/%s' % name, payload, '', tries=1)
             tok = str(d.get('token') or '')
             if tok:
                 self._token = tok
                 self._token_id = str(d.get('app_user_id') or '')
                 self._token_ts = time.time()
+                _save_auth(self)
                 return tok
+        return ''
+
+    def _refresh(self):
+        """对齐 JS 版 jVt/Kf0：token 过期先 refresh，失败再重新登录"""
+        if not self._token:
+            return ''
+        d = self._raw('/App/Authentication/Authenticator/refresh',
+                      {'token_id': self._token_id, 'token': self._token}, self._token, tries=1)
+        tok = str(d.get('token') or '')
+        if tok:
+            self._token = tok
+            self._token_id = str(d.get('app_user_id') or self._token_id)
+            self._token_ts = time.time()
+            _save_auth(self)
+            return tok
+        return ''
+
+    def _ensure(self):
+        """设备注册/登录，拿免费 token（30 分钟有效）；刷新失败换域名重登"""
+        if self._token and time.time() - self._token_ts < 1500:
+            return self._token
+        if self._token and self._refresh():
+            return self._token
+        self._token = ''
+        self._token_id = ''
+        for _ in range(min(3, len(HOSTS))):
+            if self._login():
+                return self._token
+            self._host_idx += 1
+            self._host = HOSTS[self._host_idx % len(HOSTS)]
         self.log('瓜子 设备登录失败')
         return ''
 
@@ -523,20 +628,28 @@ class Spider(_Spider):
                           {'vurl_cloud_id': '2', 'vod_d_id': did}) or {}
         items = vurl.get('list') or []
 
-        # 按清晰度聚合：同一清晰度 -> 一条线路，内含全部集
+        # 按清晰度聚合：同一清晰度 -> 一条线路，内含全部集。
+        # play id 与能播的 JS 版一致：标题$完整param&_client_ts=纳秒||该集可用档位@…
+        # 只抽 vurl_id 会让 showOne 报「403 vurl_id 不能为空」（标题$前缀被当成 id）。
         lines = {}
+        ts = str(time.time_ns())
         for it in items:
-            title = str(it.get('title') or '').strip() or '正片'
-            for res, p in (it.get('play') or {}).items():
-                p = p or {}
+            title = _clean_title(str(it.get('title') or '').strip() or '正片')
+            plays = it.get('play') or {}
+            avail = []
+            for res in RES_ORDER:
+                p = plays.get(res) or {}
                 if str(p.get('show_type') or '') == '2':   # 该档位不可用（需会员/下架）
                     continue
-                param = str(p.get('param') or '')
-                m = re.search(r'vurl_id=(\d+)', param)
-                if not m:
+                param = str(p.get('param') or '').strip()
+                if not param:
                     continue
-                lines.setdefault(str(res), []).append(
-                    '%s$%s|%s|%s' % (title, m.group(1), res, did))
+                avail.append((res, param))
+            for res, param in avail:
+                # 去掉上游自带的旧 _client_ts，换成播放时刻的时间戳
+                param = re.sub(r'&_client_ts=[^&]*', '', param)
+                pid = '%s$%s&_client_ts=%s||%s' % (title, param, ts, '@'.join(r for r, _ in avail))
+                lines.setdefault(res, []).append(pid)
 
         order = sorted(lines.keys(), key=lambda x: -int(x) if str(x).isdigit() else 0)
         remarks = str(info.get('vod_use_content') or info.get('vod_blurb') or '')
@@ -561,39 +674,93 @@ class Spider(_Spider):
 
     # ------------------------------------------------------------ 播放
     def _get_play_ref(self):
-        """播放直链要带 playRef 作 Referer，否则 403"""
-        if self._play_ref and self._play_ref != DEFAULT_PLAY_REF:
-            return self._play_ref
+        """播放直链要带 playRef 作 Referer，否则 403（对齐 JS 版 JVt，只拉一次）"""
+        if getattr(self, '_play_ref_loaded', False):
+            return self._play_ref or DEFAULT_PLAY_REF
+        self._play_ref_loaded = True
         try:
             d = self._post('/App/UserInfo/getUserInfo', {})
-            ref = str(d.get('playRef') or '')
+            ref = str(d.get('playRef') or '').strip()
             if ref.startswith('http'):
                 self._play_ref = ref
         except Exception:
             pass
         return self._play_ref or DEFAULT_PLAY_REF
 
-    def playerContent(self, flag, id, vipFlags):
-        url = ''
+    def _play_header(self):
+        return {'User-Agent': PLAY_UA, 'Referer': self._get_play_ref()}
+
+    def _probe(self, url, hdr):
+        """探测直链：返回 HTTP 状态码，0 表示网络异常（此时仍把地址交给播放器）"""
         try:
-            parts = str(id).split('|')
-            vurl_id = parts[0]
-            res = parts[1] if len(parts) > 1 else '1080'
-            did = parts[2] if len(parts) > 2 else ''
+            req = urllib.request.Request(url, headers=hdr, method='GET')
+            ctx = ssl._create_unverified_context()
+            with urllib.request.urlopen(req, timeout=6, context=ctx) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except Exception:
+            return 0
+
+    def _reset_auth(self):
+        """参考 App：直链 403 时换设备号重新注册并刷新 token"""
+        self._token = ''
+        self._token_id = ''
+        self._token_ts = 0
+        self._device_key = _new_device_key()
+        for _ in range(min(3, len(HOSTS))):
+            if self._login():
+                break
+            self._host_idx += 1
+            self._host = HOSTS[self._host_idx % len(HOSTS)]
+        if self._token:
+            self._refresh()
+
+    def playerContent(self, flag, id, vipFlags):
+        """对齐能播的 JS 版 play()：showOne 直接透传 Vurl/show 下发的完整 param。"""
+        url = ''
+        hdr = self._play_header()
+        res = {}
+        try:
+            params, tiers = _parse_play_id(id)
+            if not params.get('vurl_id'):
+                self.log('瓜子 播放参数错误：缺少 vurl_id')
+                return {'parse': 0, 'playUrl': '', 'url': '', 'header': hdr}
             self._ensure()
-            d = self._post('/App/Resource/VurlDetail/showOne', {
-                'vod_id': did, 'vurl_id': vurl_id, 'domain_type': '8',
-                'resolution': res, 'type': 'play',
-                '_client_ts': str(int(time.time() * 1e9)),
-                'mobile_time': str(int(time.time())),
-            }) or {}
-            url = str(d.get('url') or '')
-            if not url:
-                self.log('瓜子 无直链 state=%s vip=%s' % (d.get('state'), d.get('vip')))
+            # 档位优先级：param 自带 > 线路 flag（如 1080P）> || 档位列表最高档
+            if not params.get('resolution'):
+                flag_res = re.sub(r'[^0-9]', '', str(flag or ''))
+                tier_res = [str(x) for x in tiers if str(x).isdigit()]
+                params['resolution'] = flag_res or (max(tier_res, key=int) if tier_res else '1080')
+            for attempt in (0, 1):
+                payload = dict(params)
+                payload.pop('_client_ts', None)
+                payload['_client_ts'] = str(time.time_ns())
+                payload['mobile_time'] = str(int(time.time()))
+                payload['rand'] = str(abs(random.randint(0, 2147483647)))
+                payload.setdefault('type', 'play')
+                d = self._post('/App/Resource/VurlDetail/showOne', payload) or {}
+                u = str(d.get('url') or '').strip()
+                if not u:
+                    self.log('瓜子 无直链 state=%s vip=%s' % (d.get('state'), d.get('vip')))
+                    break
+                code = self._probe(u, hdr)
+                if code == 403 and attempt == 0:
+                    self.log('瓜子 直链 403，换设备重新登录重试')
+                    self._reset_auth()
+                    hdr = self._play_header()
+                    continue
+                # 对齐 JS 版：重登后仍 403 也把地址交给播放器（探测头/出口与播放器可能不同）
+                if code == 403:
+                    self.log('瓜子 直链探测 403，仍交给播放器尝试')
+                url = u
+                break
         except Exception as e:
             self.log('瓜子 播放异常 %s' % e)
-        return {'parse': 0, 'playUrl': '', 'url': url,
-                'header': {'User-Agent': PLAY_UA, 'Referer': self._get_play_ref()}}
+        out = {'parse': 0, 'playUrl': '', 'url': url, 'header': hdr}
+        if '.m3u8' in url.lower():
+            out['format'] = 'application/vnd.apple.mpegurl'
+        return out
 
     def isVideoFormat(self, url):
         return any(x in (url or '').lower() for x in ('.m3u8', '.mp4', '.flv', '.mkv'))
