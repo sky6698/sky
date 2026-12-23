@@ -146,10 +146,18 @@ def _clean_title(title):
 
 
 def _parse_play_id(pid):
-    """解析 play id，兼容 JS 版「标题$完整param&_client_ts=…||档位@档位」和旧版「vurl_id|分辨率|vod_id」。"""
+    """解析 play id。
+
+    TVBox/壳子会把「集名$播放地址」拆开，只把 $ 之后的播放地址交给 playerContent，
+    所以这里必须同时认「标题$完整param||档位」（直调）与「完整param||档位」（壳子实调），
+    以及旧版「vurl_id|分辨率|vod_id」。
+    """
     text = str(pid or '')
     if '$' in text:
         body, _, tail = text.split('$', 1)[1].partition('||')
+    else:
+        body, _, tail = text.partition('||')
+    if '=' in body and '&' in body:
         params = {}
         for kv in body.split('&'):
             if '=' not in kv:
@@ -163,7 +171,7 @@ def _parse_play_id(pid):
             params.pop('vod_d_id', None)
         tiers = tail.split('@') if tail else []
         return params, tiers
-    parts = text.split('|')
+    parts = body.split('|')
     return ({'vurl_id': parts[0],
              'resolution': parts[1] if len(parts) > 1 else '1080',
              'vod_id': parts[2] if len(parts) > 2 else ''}, [])
