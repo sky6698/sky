@@ -3,14 +3,7 @@
 瓜子 | 秒播 —— 按无名影视 `runtime/sky/index.js` 内置新版瓜子（Om0 模块）重写的 TVBox py 源。
 
 与旧 03_guazi.js（Qf0）的主要差异：
-  - 5 个新 API 域名；请求头 `code: GZ0007 / Version: 2611020 / Packagename: … / Ver/api-ver: 3.0.6.5 / okhttp/3.12.0`
-  - 客户端按响应 Date 头校准服务器时钟（serverClockOffsetMs），请求表单 time 用校准后的秒
-  - 设备号按新版 GJt() 生成：phoneModel(品牌-机型) + newKey(SHA1) + oldKey(带校验的 18 字节 base64)
-  - 认证存储 `/guazi/auth` 结构：{device:{phoneModel,newKey,oldKey}, tokenVer:"3065-v2", token, tokenId}
-  - token 1800s，过期先 refresh(/App/Authentication/Authenticator/refresh)，失效则 signIn → signUp 重新登录
-  - detail: /App/IndexPlay/playInfo → Vod/showOne(vurl_clouds) → Vurl/show 多线路
-  - play: /App/Resource/VurlDetail/showOne 逐档位重试（最多 5 次），校验 URL 第 5 段时间戳
-    剩余有效期 >= 120 秒才采用，否则等待 120+S*80ms 重取；不再自行探测 403
+
 
 加密（AES-128-CBC / RSA PKCS#1 v1.5 / MD5 签名）全部纯 Python 实现，不依赖第三方库。
 """
@@ -462,6 +455,25 @@ def _url_ttl(url, now_s):
         return None
 
 
+def _fix_pic(pic):
+    """海报地址归一化：瓜子两个图床（67c6c7a / jjawa）统一走 https。
+
+    图床的 80 端口直连会被重置，API 偶尔回 `http://images.…` 的话，
+    界面/桥都会先撞 80 → 失败的；这里直接升成 https，协议相对地址补 https:。
+    """
+    u = str(pic or '').strip()
+    if u.startswith('//'):
+        u = 'https:' + u
+    elif u.startswith('http://'):
+        try:
+            host = (urllib.parse.urlparse(u).hostname or '').lower()
+        except Exception:
+            host = ''
+        if host.endswith('67c6c7a.com') or host.endswith('jjawa.com'):
+            u = 'https://' + u[len('http://'):]
+    return u
+
+
 def _videos(lst):
     """对齐 JS mQ()：媒体列表映射"""
     out = []
@@ -481,7 +493,7 @@ def _videos(lst):
         out.append({
             'vod_id': str(t.get('vod_id')),
             'vod_name': name,
-            'vod_pic': t.get('vod_pic') or t.get('c_pic') or t.get('slide_pic') or '',
+            'vod_pic': _fix_pic(t.get('vod_pic') or t.get('c_pic') or t.get('slide_pic') or ''),
             'vod_remarks': remarks,
         })
     return out
@@ -983,7 +995,7 @@ class Spider(_Spider):
         return {
             'vod_id': did,
             'vod_name': o.get('vod_name') or '',
-            'vod_pic': o.get('vod_pic') or '',
+            'vod_pic': _fix_pic(o.get('vod_pic') or ''),
             'vod_year': str(o.get('vod_year') or ''),
             'vod_area': o.get('vod_area') or '',
             'vod_actor': o.get('vod_actor') or '',
