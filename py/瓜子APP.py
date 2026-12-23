@@ -1,44 +1,36 @@
 # -*- coding: utf-8 -*-
 """
-瓜子影视（py 源，秒播版 v3 协议，2026-11 实测可用）
+瓜子 | 秒播 —— 按无名影视 `runtime/sky/index.js` 内置新版瓜子（Om0 模块）重写的 TVBox py 源。
 
-协议要点：
-  1) 设备注册换免费 token：/App/Authentication/Device/signIn（已注册）→ signUp（首次），
-     new_key 为本机固定设备号，token 有效期约 30 分钟，过期自动重登
-  2) 每次请求随机 16 位 key/iv：
-     request_key = AES-128-CBC(body) 的大写 HEX
-     keys        = RSA 公钥(PKCS#1 v1.5) 加密 {"iv":...,"key":...} 的 base64
-     signature   = md5("token_id=,token=...,phone_type=1,request_key=...,app_id=1,time=...,keys=..."
-                       + "*&zvdvdvddbfikkkumtmdwqppp?|4Y!s!2br") 的大写 HEX
-  3) 响应 data.response_key 是密文，data.keys 用内置 RSA 私钥解开得 {key, iv}，再 AES 解出 JSON
-  4) 播放直链必须带 Referer = playRef（/App/UserInfo/getUserInfo 下发）+ UA Lavf
+与旧 03_guazi.js（Qf0）的主要差异：
+  - 5 个新 API 域名；请求头 `code: GZ0007 / Version: 2611020 / Packagename: … / Ver/api-ver: 3.0.6.5 / okhttp/3.12.0`
+  - 客户端按响应 Date 头校准服务器时钟（serverClockOffsetMs），请求表单 time 用校准后的秒
+  - 设备号按新版 GJt() 生成：phoneModel(品牌-机型) + newKey(SHA1) + oldKey(带校验的 18 字节 base64)
+  - 认证存储 `/guazi/auth` 结构：{device:{phoneModel,newKey,oldKey}, tokenVer:"3065-v2", token, tokenId}
+  - token 1800s，过期先 refresh(/App/Authentication/Authenticator/refresh)，失效则 signIn → signUp 重新登录
+  - detail: /App/IndexPlay/playInfo → Vod/showOne(vurl_clouds) → Vurl/show 多线路
+  - play: /App/Resource/VurlDetail/showOne 逐档位重试（最多 5 次），校验 URL 第 5 段时间戳
+    剩余有效期 >= 120 秒才采用，否则等待 120+S*80ms 重取；不再自行探测 403
 
-接口：
-     /App/IndexList/indexList         分类列表（area/sub/year/sort/page/pageSize/tid）
-     /App/Index/findMoreVod           搜索（keywords/order_val）
-     /App/IndexPlay/playInfo          详情（vod_id）
-     /App/Resource/Vurl/show          分集+清晰度（vurl_cloud_id=2 / vod_d_id）
-     /App/Resource/VurlDetail/showOne 播放直链（domain_type=8/vod_id/type=play/resolution/vurl_id）
-
-每个 vurl 的 play 对象里带 480/720/1080 三档，show_type=2 为不可用档位，
-所以按「清晰度」分线路，同一清晰度下按集号排序。
-
-AES / RSA 均为纯 Python 实现，不依赖 pycryptodome，任何 py 内核可直接跑。
+加密（AES-128-CBC / RSA PKCS#1 v1.5 / MD5 签名）全部纯 Python 实现，不依赖第三方库。
 """
 
 import base64
+import datetime
+import gzip
 import hashlib
+import hmac
 import json
 import math
 import os
 import random
 import re
 import ssl
-import string
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
-import urllib.error
+from email.utils import parsedate_to_datetime
 
 try:
     from base.spider import Spider as _Spider
@@ -46,147 +38,91 @@ except Exception:
     class _Spider(object):
         pass
 
-# ---------------------------------------------------------------- 站点参数
-# 2026-11 起改用「秒播」版 App 的 v3 协议（旧 api.8utdtcq.com 只有固定游客 token，
-# showOne 对任何片都回同一段 44 秒贴片，已废弃）：
-#   1) 设备注册 /App/Authentication/Device/signUp（免费、不要短信）换 token
-#   2) 每次请求随机 16 位 key/iv，AES-128-CBC 加密 body -> request_key（大写 HEX）
-#      keys = RSA 公钥（PKCS#1 v1.5）加密 {"iv":..,"key":..} 后的 base64
-#      signature = md5("token_id=,token=…,phone_type=1,request_key=…,app_id=1,time=…,keys=…"+尾巴) 大写
-#   3) 响应 data.keys 用内置 RSA 私钥解开得 {key,iv}，再 AES 解 data.response_key
-#   4) 播放地址要带 playRef 作 Referer（/App/UserInfo/getUserInfo 下发）
-
+# ------------------------------------------------------------------ 协议常量（对齐 sky Om0）
 HOSTS = [
-    'https://apinew.uozvr.com',
-    'https://sdapi.e2wu4ht.com',
-    'https://api.w32z7vtd.com',
-    'https://api.6a7nnf7.com',
-    'https://api.umygrx3.com',
-    'https://api.rmedphk.com',
+    'https://sdapi.jgmewb4n.com',
+    'https://api.p76mu6jj.com',
+    'https://api.rzk2tkr9.com',
+    'https://sdapi.cvnfdfgq.com',
+    'https://sdapi.xp835x6v.com',
 ]
-UA = 'okhttp/3.12.0'
+CODE = 'GZ0007'
+VER = '3.0.6.5'
+VERSION = '2611020'
+PKG = 'com.a10f54a602.a81184c924.tfb7cf713a20261215'
+API_UA = 'okhttp/3.12.0'
 PLAY_UA = 'Lavf/57.83.100'
-# 旧版固定设备号绑定的免费账号已被上游降级：showOne 恒回通用试看 m3u8
-# (app.wanglaoshi.xn--fiqs8s/hls/index.m3u8)，而非 vd.wmvbo.com 正片直链。
-# 对齐能播的 JS 版：每台设备随机 40 位大写 hex 设备号，signIn→signUp 注册，状态落盘复用。
-LEGACY_DEVICE_KEY = 'Xk7Qm2Zr9TpW4nJc8VbY'
-AUTH_FILE = 'guazi_app_auth.json'
-OLD_KEY = 'aLFBMWpxBrIDAD1Si/KVvm41'
-VER = '3.0.4.8'
-VERSION = '2606029'
-PKG = 'com.v54f07a912.t4ee50f184.dbb1e7669f20260721'
-CODE = 'GZ0313'
-SIGN_TAIL = '*&zvdvdvddbfikkkumtmdwqppp?|4Y!s!2br'
 DEFAULT_PLAY_REF = 'http://WJiZxLXA2.com/'
-PUB_KEY = ('MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDUM5+/y8sPsWkd1/RQS64X259EUwxFXFE5'
-           'HlA65MqrxnPs0JqoSRojSDy5QhwvROlaD6TwRQHKMY2OAZ6SnQeUJsChTEFIR9qUkwrs3/MVU'
-           'Mxjsv6JS6Oe/juclyJGTgVmDhB55EafXsD0SQYVj/QXXsxR6ewR5E2kL52yAAD4yQIDAQAB')
-BODY_KEY = 'MIICdgIBADANBgkqhkiG9w0BAQEFAASCAmAwggJcAgEAAoGAe6hKrWLi1zQmjTT1ozbE4QdFeJGNxubxld6GrFGximxfMsMB6BpJhpcTouAqywAFppiKetUBBbXwYsYU1wNr648XVmPmCMCy4rY8vdliFnbMUj086DU6Z+/oXBdWU3/b1G0DN3E9wULRSwcKZT3wj/cCI1vsCm3gj2R5SqkA9Y0CAwEAAQKBgAJH+4CxV0/zBVcLiBCHvSANm0l7HetybTh/j2p0Y1sTXro4ALwAaCTUeqdBjWiLSo9lNwDHFyq8zX90+gNxa7c5EqcWV9FmlVXr8VhfBzcZo1nXeNdXFT7tQ2yah/odtdcx+vRMSGJd1t/5k5bDd9wAvYdIDblMAg+wiKKZ5KcdAkEA1cCakEN4NexkF5tHPRrR6XOY/XHfkqXxEhMqmNbB9U34saTJnLWIHC8IXys6Qmzz30TtzCjuOqKRRy+FMM4TdwJBAJQZFPjsGC+RqcG5UvVMiMPhnwe/bXEehShK86yJK/g/UiKrO87h3aEu5gcJqBygTq3BBBoH2md3pr/W+hUMWBsCQQChfhTIrdDinKi6lRxrdBnn0Ohjg2cwuqK5zzU9p/N+S9x7Ck8wUI53DKm8jUJE8WAG7WLj/oCOWEh+ic6NIwTdAkEAj0X8nhx6AXsgCYRql1klbqtVmL8+95KZK7PnLWG/IfjQUy3pPGoSaZ7fdquG8bq8oyf5+dzjE/oTXcByS+6XRQJAP/5ciy1bL3NhUhsaOVy55MHXnPjdcTX0FaLi+ybXZIfIQ2P4rb19mVq1feMbCXhz+L1rG8oat5lYKFpe8k83ZA=='
+SIGN_TAIL = '*&zvdvdvddbfikkkumtmdwqppp?|4Y!s!2br'
+TOKEN_VER = '3065-v2'
+TOKEN_TTL = 1800
+PAGE_SIZE = 30
+URL_MIN_TTL = 120
+PLAY_RETRIES = 5
+AUTH_FILE = 'guazi_app_auth.json'
+LINE_BASE = '瓜子'
 
+PUB_KEY = (
+    'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDUM5+/y8sPsWkd1/RQS64X259EUwxFXFE5'
+    'HlA65MqrxnPs0JqoSRojSDy5QhwvROlaD6TwRQHKMY2OAZ6SnQeUJsChTEFIR9qUkwrs3/MVU'
+    'Mxjsv6JS6Oe/juclyJGTgVmDhB55EafXsD0SQYVj/QXXsxR6ewR5E2kL52yAAD4yQIDAQAB'
+)
+PRIV_KEY = (
+    'MIICdgIBADANBgkqhkiG9w0BAQEFAASCAmAwggJcAgEAAoGAe6hKrWLi1zQmjTT1ozbE4QdFeJGN'
+    'xubxld6GrFGximxfMsMB6BpJhpcTouAqywAFppiKetUBBbXwYsYU1wNr648XVmPmCMCy4rY8vdliF'
+    'nbMUj086DU6Z+/oXBdWU3/b1G0DN3E9wULRSwcKZT3wj/cCI1vsCm3gj2R5SqkA9Y0CAwEAAQKBgA'
+    'JH+4CxV0/zBVcLiBCHvSANm0l7HetybTh/j2p0Y1sTXro4ALwAaCTUeqdBjWiLSo9lNwDHFyq8zX90'
+    '+gNxa7c5EqcWV9FmlVXr8VhfBzcZo1nXeNdXFT7tQ2yah/odtdcx+vRMSGJd1t/5k5bDd9wAvYdIDb'
+    'lMAg+wiKKZ5KcdAkEA1cCakEN4NexkF5tHPRrR6XOY/XHfkqXxEhMqmNbB9U34saTJnLWIHC8IXys6'
+    'Qmzz30TtzCjuOqKRRy+FMM4TdwJBAJQZFPjsGC+RqcG5UvVMiMPhnwe/bXEehShK86yJK/g/UiKrO8'
+    '7h3aEu5gcJqBygTq3BBBoH2md3pr/W+hUMWBsCQQChfhTIrdDinKi6lRxrdBnn0Ohjg2cwuqK5zzU9'
+    'p/N+S9x7Ck8wUI53DKm8jUJE8WAG7WLj/oCOWEh+ic6NIwTdAkEAj0X8nhx6AXsgCYRql1klbqtVmL'
+    '8+95KZK7PnLWG/IfjQUy3pPGoSaZ7fdquG8bq8oyf5+dzjE/oTXcByS+6XRQJAP/5ciy1bL3NhUhsa'
+    'OVy55MHXnPjdcTX0FaLi+ybXZIfIQ2P4rb19mVq1feMbCXhz+L1rG8oat5lYKFpe8k83ZA=='
+)
 
-def headers(host, device_id):
-    return {
-        'User-Agent': UA,
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'Ver': VER, 'Version': VERSION, 'api-ver': VER,
-        'PackageName': PKG, 'code': CODE, 'deviceId': device_id,
-        'lang': 'zh_cn', 'Cache-Control': 'no-cache', 'Referer': host,
-    }
+CATES = [
+    ('电影', '1'), ('电视剧', '2'), ('动漫', '3'), ('综艺', '4'), ('短剧', '64'),
+    ('音乐', '72'), ('AI漫剧', '74'), ('电影解说', '73'), ('体育解说', '71'), ('电竞解说', '70'),
+]
 
-
-def rnd16(n=16):
-    pool = string.ascii_uppercase + string.ascii_lowercase + '0123456789'
-    return ''.join(random.choice(pool) for _ in range(n))
-
-
-def _new_device_key():
-    """对齐 JS 版 crypto.randomBytes(20).toString('hex').toUpperCase()"""
-    return ''.join(random.choice('0123456789ABCDEF') for _ in range(40))
-
-
-def _auth_path():
-    try:
-        base = os.path.dirname(os.path.abspath(__file__))
-    except Exception:
-        base = os.getcwd()
-    return os.path.join(base, AUTH_FILE)
-
-
-def _load_auth():
-    try:
-        with open(_auth_path(), 'r', encoding='utf-8') as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
-
-
-def _save_auth(spider):
-    try:
-        with open(_auth_path(), 'w', encoding='utf-8') as f:
-            json.dump({'device_key': spider._device_key, 'token': spider._token,
-                       'token_id': spider._token_id, 'token_ts': spider._token_ts}, f)
-    except Exception:
-        pass
-
-
-CATES = [('电影', '1'), ('电视剧', '2'), ('综艺', '3'), ('动漫', '4'), ('短剧', '64')]
-
-
-# 分类默认二级子类（服务端 sub 参数）
-DEFAULT_SUB = {'1': '5', '2': '12', '4': '30', '3': '22', '64': ''}
-
-# 对齐能播的 JS 版（03_guazi.js）：show 接口档位从高到低，play id 带完整 param
-RES_ORDER = ('3840', '2160', '1080', '720', '480', '360', '240')
-
-
-def _clean_title(title):
-    """对齐 JS 版 Xvt()：标题里的 $ 换空格、去掉尖括号、压缩空白。"""
-    return re.sub(r'\s+', ' ', str(title or '').replace('$', ' ').replace('<', '').replace('>', '')).strip()
-
-
-def _parse_play_id(pid):
-    """解析 play id。
-
-    TVBox/壳子会把「集名$播放地址」拆开，只把 $ 之后的播放地址交给 playerContent，
-    所以这里必须同时认「标题$完整param||档位」（直调）与「完整param||档位」（壳子实调），
-    以及旧版「vurl_id|分辨率|vod_id」。
-    """
-    text = str(pid or '')
-    if '$' in text:
-        body, _, tail = text.split('$', 1)[1].partition('||')
-    else:
-        body, _, tail = text.partition('||')
-    if '=' in body and '&' in body:
-        params = {}
-        for kv in body.split('&'):
-            if '=' not in kv:
-                continue
-            k, v = kv.split('=', 1)
-            if k:
-                params[k] = urllib.parse.unquote(v)
-        if params.get('vod_d_id') and not params.get('vod_id'):
-            params['vod_id'] = params.pop('vod_d_id')
-        else:
-            params.pop('vod_d_id', None)
-        tiers = tail.split('@') if tail else []
-        return params, tiers
-    parts = body.split('|')
-    return ({'vurl_id': parts[0],
-             'resolution': parts[1] if len(parts) > 1 else '1080',
-             'vod_id': parts[2] if len(parts) > 2 else ''}, [])
-
-FILTERS = {
-    'area': [('全部', '0'), ('大陆', '大陆'), ('香港', '香港'), ('台湾', '台湾'),
-             ('欧美', '俄罗斯,加拿大,德国,意大利,法国,欧美,美国,英国,西班牙'),
-             ('日本', '日本'), ('韩国', '韩国'), ('东南亚', '印度,新加坡,泰国,马来西亚'), ('其他', '其他')],
+TYPE_SUBS = {
+    '1': [('动作片', '5'), ('悬疑片', '29'), ('喜剧片', '6'), ('爱情片', '7'), ('科幻片', '8'),
+          ('恐怖片', '9'), ('剧情片', '10'), ('战争片', '11'), ('动画片', '36'), ('纪录片', '20'),
+          ('灾难片', '38'), ('犯罪片', '61')],
+    '2': [('国产剧', '12'), ('香港剧', '13'), ('台湾剧', '14'), ('欧美剧', '15'), ('日本剧', '16'),
+          ('韩国剧', '17'), ('海外剧', '18'), ('泰国剧', '19'), ('新加坡剧', '69')],
+    '3': [('中国动漫', '30'), ('日本动漫', '31'), ('欧美动漫', '33')],
+    '4': [('大陆综艺', '22'), ('港台综艺', '23'), ('日韩综艺', '24'), ('欧美综艺', '25')],
+}
+DEFAULT_SUB = {'1': '5', '2': '12', '3': '30', '4': '22'}
+EXTRA_FILTERS = {
+    'area': [('全部', '0'), ('大陆', '大陆'), ('中国香港', '香港'), ('中国台湾', '台湾'),
+             ('欧美', '欧美'), ('日本', '日本'), ('韩国', '韩国'), ('东南亚', '东南亚'), ('其他', '其他')],
     'year': [('全部', '0'), ('2026', '2026'), ('2025', '2025'), ('2024', '2024'), ('2023', '2023'),
-             ('2022', '2022'), ('2021', '2021'), ('2020', '2020'), ('2019', '2019'),
-             ('10-15年', '2015,2014,2013,2012,2011,2010'), ('00年代', '2000,2001,2002,2003,2004,2005'),
-             ('90年代', '1990,1991,1992,1993,1994,1995'), ('更早', '2')],
+             ('2022', '2022'), ('2021', '2021'), ('2020', '2020'), ('2019', '2019')],
 }
 
-# ---------------------------------------------------------------- AES-128-CBC（纯 Python）
+# 新版 GJt() 的设备池: (brand, manufacturer, model, device, board, platform, build)
+DEVICES = [
+    ('Xiaomi', 'Xiaomi', 'Redmi K30', 'phoenix', 'phoenix', 'qcom', 'QKQ1.191014.001'),
+    ('samsung', 'samsung', 'SM-S9180', 'dm3q', 'kalama', 'qcom', None),
+    ('samsung', 'samsung', 'SM-S9280', 'e3q', 'pineapple', 'qcom', None),
+    ('Xiaomi', 'Xiaomi', '2211133C', 'fuxi', 'kalama', 'qcom', None),
+    ('Xiaomi', 'Xiaomi', '23127PN0CC', 'houji', 'pineapple', 'qcom', None),
+    ('Xiaomi', 'Redmi', '23013RK75C', 'socrates', 'kalama', 'qcom', None),
+    ('OnePlus', 'OnePlus', 'PJD110', 'OP595DL1', 'pineapple', 'qcom', None),
+    ('OPPO', 'OPPO', 'PHB110', 'OP594DL1', 'kalama', 'qcom', None),
+    ('vivo', 'vivo', 'V2307A', 'PD2307', 'kalama', 'qcom', None),
+]
+DEFAULT_BUILD = 'UP1A.231005.007'
+
+AUTH_ERR_RE = re.compile(
+    r'登录状态已失效|token.*不能为空|token 过期时间|重新打开\s*App|重新.*登录|非官方渠道'
+    r'|账号.*(禁用|异常|封)|code[= ]*(401|301)', re.I)
+
+
+# ------------------------------------------------------------------ 纯 Python AES-128-CBC
 def _xt(a):
     a <<= 1
     return (a ^ 0x1b) & 0xff if a & 0x100 else a
@@ -217,8 +153,7 @@ def _build_sbox():
         q &= 0xff
         if q & 0x80:
             q ^= 0x09
-        x = q ^ _rotl8(q, 1) ^ _rotl8(q, 2) ^ _rotl8(q, 3) ^ _rotl8(q, 4)
-        box[p] = x ^ 0x63
+        box[p] = (q ^ _rotl8(q, 1) ^ _rotl8(q, 2) ^ _rotl8(q, 3) ^ _rotl8(q, 4)) ^ 0x63
         if p == 1:
             break
     box[0] = 0x63
@@ -226,17 +161,17 @@ def _build_sbox():
 
 
 _SBOX = _build_sbox()
-_INV = [0] * 256
+_INV_SBOX = [0] * 256
 for _i, _v in enumerate(_SBOX):
-    _INV[_v] = _i
+    _INV_SBOX[_v] = _i
 
 
 class AES128(object):
-    """AES-128，ECB 块操作 + CBC 封装（与 CryptoJS.AES/CBC/Pkcs7 一致）"""
+    """AES-128-CBC + PKCS#7，与 Node crypto createCipheriv/createDecipheriv 默认填充一致"""
 
-    def __init__(self, key, iv=None):
-        if len(key) != 16:
-            raise ValueError('key must be 16 bytes')
+    def __init__(self, key, iv):
+        if len(key) != 16 or len(iv) != 16:
+            raise ValueError('AES-128 需要 16 字节 key/iv')
         self.iv = iv
         self.rk = self._expand(key)
 
@@ -247,14 +182,13 @@ class AES128(object):
         for i in range(4, 44):
             t = list(w[i - 1])
             if i % 4 == 0:
-                t = t[1:] + t[:1]
-                t = [_SBOX[x] for x in t]
+                t = [_SBOX[x] for x in t[1:] + t[:1]]
                 t[0] ^= rcon
                 rcon = _xt(rcon)
             w.append([w[i - 4][j] ^ t[j] for j in range(4)])
         return [sum(w[4 * r:4 * r + 4], []) for r in range(11)]
 
-    def enc_block(self, b):
+    def _enc_block(self, b):
         sb = _SBOX
         s = [b[i] ^ self.rk[0][i] for i in range(16)]
         for r in range(1, 10):
@@ -270,11 +204,10 @@ class AES128(object):
                 s[i + 3] = (_xt(a0) ^ a0) ^ a1 ^ a2 ^ _xt(a3) ^ k[i + 3]
         t = [sb[x] for x in s]
         s = [t[4 * ((c + row) % 4) + row] for c in range(4) for row in range(4)]
-        k = self.rk[10]
-        return bytes([s[i] ^ k[i] for i in range(16)])
+        return bytes([s[i] ^ self.rk[10][i] for i in range(16)])
 
-    def dec_block(self, b):
-        ib = _INV
+    def _dec_block(self, b):
+        ib = _INV_SBOX
         k = self.rk[10]
         s = [b[i] ^ k[i] for i in range(16)]
         for r in range(9, 0, -1):
@@ -291,16 +224,14 @@ class AES128(object):
                 s[i + 3] = _gmul(a0, 11) ^ _gmul(a1, 13) ^ _gmul(a2, 9) ^ _gmul(a3, 14)
         t = [s[4 * ((c - row) % 4) + row] for c in range(4) for row in range(4)]
         t = [ib[x] for x in t]
-        k = self.rk[0]
-        return bytes([t[i] ^ k[i] for i in range(16)])
+        return bytes([t[i] ^ self.rk[0][i] for i in range(16)])
 
     def cbc_encrypt(self, data):
-        p = 16 - len(data) % 16
-        data = data + bytes([p]) * p
+        pad = 16 - len(data) % 16
+        data = data + bytes([pad]) * pad
         out, prev = [], self.iv
         for i in range(0, len(data), 16):
-            blk = bytes([data[i + j] ^ prev[j] for j in range(16)])
-            prev = self.enc_block(blk)
+            prev = self._enc_block(bytes([data[i + j] ^ prev[j] for j in range(16)]))
             out.append(prev)
         return b''.join(out)
 
@@ -308,7 +239,7 @@ class AES128(object):
         out, prev = [], self.iv
         for i in range(0, len(data), 16):
             blk = data[i:i + 16]
-            dec = self.dec_block(blk)
+            dec = self._dec_block(blk)
             out.append(bytes([dec[j] ^ prev[j] for j in range(16)]))
             prev = blk
         raw = b''.join(out)
@@ -319,7 +250,7 @@ class AES128(object):
         return raw
 
 
-# ---------------------------------------------------------------- RSA 私钥解密（PKCS#1 v1.5）
+# ------------------------------------------------------------------ 纯 Python RSA (PKCS#1 v1.5)
 def _tlv(buf, i):
     tag = buf[i]
     i += 1
@@ -333,7 +264,6 @@ def _tlv(buf, i):
 
 
 def _rsa_priv(der):
-    """从 PKCS#8 / PKCS#1 私钥 DER 里取 (n, d)"""
     def walk(buf, depth=0):
         if depth > 4:
             return None
@@ -345,107 +275,561 @@ def _rsa_priv(der):
         except Exception:
             return None
         ints = [v for t, v in items if t == 0x02]
-        if len(ints) >= 9:                       # PKCS#1 RSAPrivateKey
-            return (int.from_bytes(ints[1], 'big'), int.from_bytes(ints[3], 'big'))
+        if len(ints) >= 9:
+            return int.from_bytes(ints[1], 'big'), int.from_bytes(ints[3], 'big')
         for t, v in items:
-            if t == 0x30:
+            if t in (0x30, 0x04):
                 r = walk(v, depth + 1)
-            elif t == 0x04:
-                r = walk(v, depth + 1)
-            else:
-                r = None
-            if r:
-                return r
+                if r:
+                    return r
         return None
     return walk(der)
 
 
-_PRIV = _rsa_priv(base64.b64decode(BODY_KEY))
-
-
-def rsa_decrypt_b64(cipher_b64):
-    """用内置私钥做 PKCS#1 v1.5 解密，返回明文字节"""
-    if not _PRIV:
-        return b''
-    n, d = _PRIV
-    k = (n.bit_length() + 7) // 8
-    c = int.from_bytes(base64.b64decode(cipher_b64), 'big')
-    em = pow(c, d, n).to_bytes(k, 'big')
-    if not em or em[0] != 0 or em[1] != 2:
-        return b''
-    idx = em.find(b'\x00', 2)
-    return em[idx + 1:] if idx > 0 else b''
-
-
 def _rsa_pub(der_b64):
-    """SPKI 公钥 -> (n, e)"""
     der = base64.b64decode(der_b64)
-    _, outer, _ = _tlv(der, 0)              # SEQUENCE
-    _, _, j = _tlv(outer, 0)                # AlgorithmIdentifier
-    _, bits, j = _tlv(outer, j)             # BIT STRING
+    _, outer, _ = _tlv(der, 0)
+    _, _, j = _tlv(outer, 0)
+    _, bits, j = _tlv(outer, j)
     if bits and bits[0] == 0:
         bits = bits[1:]
-    _, seq, _ = _tlv(bits, 0)               # RSAPublicKey
+    _, seq, _ = _tlv(bits, 0)
     _, nb, m = _tlv(seq, 0)
     _, eb, m = _tlv(seq, m)
     return int.from_bytes(nb, 'big'), int.from_bytes(eb, 'big')
 
 
 _PUB = _rsa_pub(PUB_KEY)
+_PRIV = _rsa_priv(base64.b64decode(PRIV_KEY))
 
 
 def rsa_encrypt_b64(msg):
-    """PKCS#1 v1.5 公钥加密"""
     if isinstance(msg, str):
         msg = msg.encode('utf-8')
     n, e = _PUB
     k = (n.bit_length() + 7) // 8
     ps = bytearray()
     while len(ps) < k - 3 - len(msg):
-        b = random.randint(1, 255)
-        ps.append(b)
+        ps.append(random.randint(1, 255))
     em = b'\x00\x02' + bytes(ps) + b'\x00' + msg
     return base64.b64encode(pow(int.from_bytes(em, 'big'), e, n).to_bytes(k, 'big')).decode()
 
 
-# ---------------------------------------------------------------- Spider
+def rsa_decrypt_b64(cipher_b64):
+    if not _PRIV:
+        return b''
+    n, d = _PRIV
+    k = (n.bit_length() + 7) // 8
+    c = int.from_bytes(base64.b64decode(cipher_b64), 'big')
+    em = pow(c, d, n).to_bytes(k, 'big')
+    if len(em) < 11 or em[0] != 0 or em[1] != 2:
+        return b''
+    idx = em.find(b'\x00', 2)
+    return em[idx + 1:] if idx > 0 else b''
+
+
+# ------------------------------------------------------------------ 工具函数
+class ApiError(Exception):
+    pass
+
+
+class NeedSignUp(ApiError):
+    """signIn 返回 403 用户不存在，需改走 signUp"""
+
+
+def _now():
+    return int(time.time())
+
+
+def _i32(v):
+    v &= 0xFFFFFFFF
+    return v - 0x100000000 if v >= 0x80000000 else v
+
+
+def _hq(s):
+    """JS hQ(): 32 位有符号滚动哈希"""
+    t = 0
+    for ch in str(s):
+        t = (t * 31 + ord(ch)) & 0xFFFFFFFF
+    return _i32(t)
+
+
+def _i64(v):
+    return (v & 0xFFFFFFFFFFFFFFFF).to_bytes(8, 'big')
+
+
+def _pm0(e14):
+    digest = hmac.new(b'd6fc3a4a06adbde89223bvefedc24fecde188aaa9161', e14, hashlib.sha1).digest()
+    return _hq(base64.b64encode(digest).decode())
+
+
+def _gen_old_key():
+    e = bytearray(os.urandom(18))
+    e[0:4] = (_now() & 0xFFFFFFFF).to_bytes(4, 'big')
+    e[8] = 3
+    e[9] = 0
+    e[10:14] = _i32(_hq(base64.b64encode(os.urandom(16)).decode())).to_bytes(4, 'big', signed=True)
+    e[14:18] = _pm0(bytes(e[:14])).to_bytes(4, 'big', signed=True)
+    return base64.b64encode(bytes(e)).decode()
+
+
+def _valid_old_key(k):
+    if not re.match(r'^[A-Za-z0-9+/]{24}$', str(k or '')):
+        return False
+    try:
+        t = base64.b64decode(k)
+    except Exception:
+        return False
+    if len(t) != 18:
+        return False
+    try:
+        tail = int.from_bytes(t[14:18], 'big', signed=True)
+    except Exception:
+        return False
+    return t[8] == 3 and t[9] == 0 and tail == _pm0(t[:14])
+
+
+def _gen_device():
+    """对齐 JS GJt()"""
+    brand, mfr, model, dev, board, plat, build = random.choice(DEVICES)
+    build = build or DEFAULT_BUILD
+    g = 'unknown'
+    y = os.urandom(8).hex()
+    parts = [dev, mfr, model, board, build, plat, model, g]
+    raw = '3883756' + ''.join(str(len(p) % 10) for p in parts)
+    buf = _i64(_hq(raw)) + _i64(_hq(g))
+    digest = hashlib.sha1(('%s|%s|%s' % (y, g, buf.hex())).encode('utf-8')).hexdigest().upper()
+    phone = re.sub(r'[ _]', '', brand + '-' + model).lower()
+    return {'phoneModel': phone, 'newKey': digest, 'oldKey': _gen_old_key()}
+
+
+def _res_rank(s):
+    """对齐 JS Em0() / Dm0() 的分辨率数值"""
+    t = str(s or '')
+    if re.search(r'4k', t, re.I):
+        return 2160
+    if re.search(r'2k', t, re.I):
+        return 1440
+    m = re.search(r'\d+', t)
+    return int(m.group(0)) if m else 0
+
+
+def _clean_title(title):
+    """对齐 JS Pn()/Xvt() 的标题清洗"""
+    t = str(title if title is not None else '').strip()
+    t = re.sub(r'[$#]', ' ', t)
+    t = re.sub(r'[<>\u300a\u300b]', '', t)
+    return re.sub(r'\s+', ' ', t).strip()
+
+
+def _raw_params(text):
+    """对齐 JS Ahe()：取 || 之前、按 & 拆的原始参数字典（不做 vod_d_id 映射）"""
+    s = str(text or '').split('||', 1)[0]
+    out = {}
+    for kv in s.split('&'):
+        i = kv.find('=')
+        if i > 0:
+            out[kv[:i]] = kv[i + 1:]
+    return out
+
+
+def _parse_play_id(pid):
+    """解析 play id：剥标题($ 前)、|| 后档位，映射 vod_d_id → vod_id"""
+    text = str(pid or '')
+    if '$' in text:
+        text = text.split('$', 1)[1]
+    params = _raw_params(text)
+    if params.get('vod_d_id') and not params.get('vod_id'):
+        params['vod_id'] = params.pop('vod_d_id')
+    else:
+        params.pop('vod_d_id', None)
+    return {k: urllib.parse.unquote(v) for k, v in params.items()}
+
+
+def _url_ttl(url, now_s):
+    """对齐 JS BJt()：URL 第 5 段（14 位 yyyymmddHHMMSS，+08:00）剩余有效秒数"""
+    seg = str(url or '').split('/')[4] if len(str(url or '').split('/')) > 4 else ''
+    if not re.match(r'^\d{14}$', seg):
+        return None
+    try:
+        dt = datetime.datetime(
+            int(seg[0:4]), int(seg[4:6]), int(seg[6:8]),
+            int(seg[8:10]), int(seg[10:12]), int(seg[12:14]),
+            tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        ts_ms = dt.timestamp() * 1000.0
+        return int(math.floor((ts_ms - now_s * 1000.0) / 1000.0 + 0.5))
+    except Exception:
+        return None
+
+
+def _videos(lst):
+    """对齐 JS mQ()：媒体列表映射"""
+    out = []
+    for t in lst or []:
+        if not isinstance(t, dict) or not t.get('vod_id'):
+            continue
+        cont = str(t.get('vod_continu') or '0')
+        if cont == '0':
+            remarks = '电影'
+        elif str(t.get('is_end')).lower() in ('true', '1') and t.get('vod_total'):
+            remarks = '全%s集' % t.get('vod_total')
+        else:
+            remarks = '更新至%s集' % cont
+        name = t.get('vod_name') or t.get('c_name') or t.get('target_name') or ''
+        if not name:
+            continue
+        out.append({
+            'vod_id': str(t.get('vod_id')),
+            'vod_name': name,
+            'vod_pic': t.get('vod_pic') or t.get('c_pic') or t.get('slide_pic') or '',
+            'vod_remarks': remarks,
+        })
+    return out
+
+
+def _auth_path():
+    try:
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), AUTH_FILE)
+    except Exception:
+        return os.path.join(os.getcwd(), AUTH_FILE)
+
+
+# ------------------------------------------------------------------ 协议客户端
+class Client(object):
+    """对齐 sky Om0 内部状态与请求（zh/iD/IJt/CJt/vJt/bhe/EJt/PJt）"""
+
+    def __init__(self, hosts=None):
+        self.hosts = list(hosts or HOSTS) or list(HOSTS)
+        self.host_index = 0
+        self.host = self.hosts[0]
+        self.device = None
+        self.token = ''
+        self.token_id = ''
+        self.token_refreshed_at = 0
+        self.play_ref = DEFAULT_PLAY_REF
+        self.play_ref_loaded_at = 0
+        self.server_clock_offset_ms = 0
+        self.server_clock_known = False
+        self._load_auth()
+
+    # ------------------------------------------------ 认证存储
+    def _load_auth(self):
+        try:
+            with open(_auth_path(), 'r', encoding='utf-8') as f:
+                d = json.load(f)
+        except Exception:
+            d = {}
+        if not isinstance(d, dict):
+            return
+        dev = d.get('device')
+        if (isinstance(dev, dict) and dev.get('newKey') and dev.get('phoneModel')
+                and _valid_old_key(dev.get('oldKey'))):
+            self.device = {
+                'phoneModel': str(dev.get('phoneModel')),
+                'newKey': str(dev.get('newKey')),
+                'oldKey': str(dev.get('oldKey')),
+            }
+            if d.get('tokenVer') == TOKEN_VER:
+                self.token = str(d.get('token') or '')
+                self.token_id = str(d.get('tokenId') or '')
+                try:
+                    self.token_refreshed_at = float(d.get('tokenRefreshedAt') or 0)
+                except (TypeError, ValueError):
+                    self.token_refreshed_at = 0
+
+    def _save_auth(self):
+        try:
+            with open(_auth_path(), 'w', encoding='utf-8') as f:
+                json.dump({
+                    'device': self.device,
+                    'tokenVer': TOKEN_VER,
+                    'token': self.token,
+                    'tokenId': self.token_id,
+                    'tokenRefreshedAt': self.token_refreshed_at,
+                    'updatedAt': int(time.time() * 1000),
+                }, f)
+        except Exception:
+            pass
+
+    # ------------------------------------------------ 请求构造
+    def _khe(self):
+        off = self.server_clock_offset_ms if self.server_clock_known else 0
+        return int(math.floor((time.time() * 1000.0 + off) / 1000.0))
+
+    def _form(self, payload):
+        """对齐 JS CJt()"""
+        k = os.urandom(8).hex()
+        iv = os.urandom(8).hex()
+        body = json.dumps(payload or {}, ensure_ascii=False, separators=(',', ':'))
+        request_key = AES128(k.encode('utf-8'), iv.encode('utf-8')).cbc_encrypt(
+            body.encode('utf-8')).hex().upper()
+        keys = rsa_encrypt_b64(json.dumps({'key': k, 'iv': iv}, separators=(',', ':')))
+        t = str(self._khe())
+        phone_model = (self.device or {}).get('phoneModel') or ''
+        form = {
+            'token': self.token or '',
+            'token_id': '',
+            'phone_type': '1',
+            'time': t,
+            'phone_model': phone_model,
+            'keys': keys,
+            'request_key': request_key,
+            'signature': '',
+            'app_id': '1',
+            'ad_version': '1',
+        }
+        raw = ('token_id=%s,token=%s,phone_type=%s,request_key=%s,app_id=%s,time=%s,keys=%s%s'
+               % (form['token_id'], form['token'], form['phone_type'], form['request_key'],
+                  form['app_id'], form['time'], form['keys'], SIGN_TAIL))
+        form['signature'] = hashlib.md5(raw.encode('utf-8')).hexdigest().upper()
+        return form
+
+    def _api(self, path, payload):
+        """对齐 JS vJt() + IJt()：单次请求 + 解响应 + 校准时钟"""
+        form = self._form(payload)
+        data = urllib.parse.urlencode(form).encode('utf-8')
+        host = self.host.rstrip('/')
+        u = urllib.parse.urlparse(host)
+        req = urllib.request.Request(host + path, data=data, method='POST')
+        # 直接赋 dict 以保留头名原样大小写（add_header 会 capitalize）
+        req.headers = {
+            'code': CODE,
+            'lang': 'zh_cn',
+            'Cache-Control': 'no-cache',
+            'Version': VERSION,
+            'PackageName': PKG,
+            'Ver': VER,
+            'api-ver': VER,
+            'Referer': host,
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Host': u.netloc,
+            'Connection': 'Keep-Alive',
+            'Accept-Encoding': 'gzip',
+            'User-Agent': API_UA,
+        }
+        ctx = ssl._create_unverified_context()
+        try:
+            resp = urllib.request.urlopen(req, timeout=15, context=ctx)
+        except urllib.error.HTTPError as e:
+            body = ''
+            try:
+                body = e.read().decode('utf-8', 'replace')[:120]
+            except Exception:
+                pass
+            if e.code == 200:
+                js = self._parse_body(e.headers, body)
+                return self._parse(path, js)
+            raise ApiError('HTTP %s: %s' % (e.code, body))
+        with resp:
+            date_hdr = resp.headers.get('Date')
+            if date_hdr:
+                try:
+                    srv_ms = parsedate_to_datetime(date_hdr).timestamp() * 1000.0
+                    self.server_clock_offset_ms = srv_ms - time.time() * 1000.0
+                    self.server_clock_known = True
+                except Exception:
+                    pass
+            raw = resp.read()
+            if (resp.headers.get('Content-Encoding') or '').lower() == 'gzip':
+                try:
+                    raw = gzip.decompress(raw)
+                except Exception:
+                    pass
+            text = raw.decode('utf-8', 'replace')
+        try:
+            js = json.loads(text)
+        except Exception:
+            raise ApiError('非 JSON 响应: %s' % text[:120])
+        return self._parse(path, js)
+
+    @staticmethod
+    def _parse_body(headers, text):
+        try:
+            return json.loads(text)
+        except Exception:
+            return {}
+
+    def _parse(self, path, js):
+        """对齐 JS IJt() 业务码处理 + NJt() 响应解密"""
+        if not isinstance(js, dict):
+            raise ApiError('响应非 JSON 对象')
+        msg = str(js.get('msg') or '')
+        if 'code' in js:
+            try:
+                code = int(js.get('code'))
+            except (TypeError, ValueError):
+                code = -1
+            if code != 200:
+                if path.endswith('/signIn') and code == 403 and '用户不存在，请以设备号注册' in msg:
+                    raise NeedSignUp(msg)
+                if '签名错误' in msg:
+                    raise ApiError('瓜子签名错误：%s' % path)
+                raise ApiError('瓜子业务错误 code=%s: %s' % (code, msg))
+        if '签名错误' in msg:
+            raise ApiError('瓜子签名错误：%s' % path)
+        u = js.get('data')
+        if not isinstance(u, dict) or not u.get('keys') or not u.get('response_key'):
+            raise ApiError('瓜子接口无数据：%s' % path)
+        kv = json.loads(rsa_decrypt_b64(str(u['keys'])).decode('utf-8'))
+        plain = AES128(str(kv['key']).encode('utf-8'), str(kv['iv']).encode('utf-8')).cbc_decrypt(
+            bytes.fromhex(str(u['response_key'])))
+        try:
+            return json.loads(plain.decode('utf-8', 'replace'))
+        except Exception:
+            raise ApiError('瓜子接口返回解密失败：%s' % path)
+
+    # ------------------------------------------------ 认证流程
+    @staticmethod
+    def _is_auth_err(e):
+        return bool(AUTH_ERR_RE.search(str(e)))
+
+    @staticmethod
+    def _is_sign_err(e):
+        return '签名错误' in str(e)
+
+    def _call(self, path, payload):
+        """对齐 JS iD()：按 host 轮替（每个 2 次），签名错误首轮且已知时钟可再试"""
+        last = None
+        start = self.host_index
+        n = len(self.hosts)
+        body = payload
+        if path == '/App/IndexPlay/playInfo':
+            body = {
+                'token_id': self.token_id,
+                'vod_id': (payload or {}).get('vod_id', ''),
+                'mobile_time': self._khe(),
+                'token': self.token,
+            }
+        for k in range(n):
+            idx = (start + k) % n
+            self.host_index = idx
+            self.host = self.hosts[idx]
+            for attempt in range(2):
+                try:
+                    return self._api(path, body)
+                except NeedSignUp:
+                    raise
+                except Exception as e:
+                    last = e
+                    if self._is_sign_err(e) and attempt == 0 and self.server_clock_known:
+                        continue
+                    if self._is_auth_err(e):
+                        raise
+                    break
+        raise ApiError('瓜子接口请求失败：%s' % (last,))
+
+    def refresh(self):
+        """对齐 JS EJt()：最多 2 次调 refresh 接口"""
+        last = None
+        for _ in range(2):
+            try:
+                d = self._call('/App/Authentication/Authenticator/refresh', {}) or {}
+                tok = str(d.get('token') or '')
+                if not tok:
+                    raise ApiError('瓜子刷新接口未返回 token')
+                self.token = tok
+                self.token_id = str(d.get('app_user_id') or self.token_id)
+                self._save_auth()
+                self.token_refreshed_at = _now()
+                return
+            except Exception as e:
+                if self._is_auth_err(e):
+                    raise
+                last = e
+        raise last or ApiError('瓜子 token 刷新失败')
+
+    def ensure_auth(self, force=False):
+        """对齐 JS bhe()：载入/生成设备 -> refresh -> signIn/signUp"""
+        if not force and self.token and self.token_refreshed_at \
+                and (_now() - self.token_refreshed_at) < TOKEN_TTL:
+            return self.token
+        if not self.device:
+            self._load_auth()
+            if not self.device:
+                self.device = _gen_device()
+                self._save_auth()
+        if self.token:
+            try:
+                self.refresh()
+                return self.token
+            except Exception as e:
+                if not self._is_auth_err(e):
+                    raise
+                self.token = ''
+                self.token_id = ''
+                self.token_refreshed_at = 0
+                self.play_ref_loaded_at = 0
+        if not self.token:
+            payload = {'new_key': self.device['newKey'], 'old_key': self.device['oldKey']}
+            try:
+                d = self._call('/App/Authentication/Device/signIn', payload) or {}
+            except NeedSignUp:
+                d = self._call('/App/Authentication/Device/signUp', payload) or {}
+            tok = str(d.get('token') or '')
+            if not tok:
+                raise ApiError('瓜子设备登录未返回 token')
+            self.token = tok
+            self.token_id = str(d.get('app_user_id') or '')
+            self.token_refreshed_at = _now()
+            self._save_auth()
+        return self.token
+
+    def request(self, path, payload):
+        """对齐 JS zh()：认证错误时强制重登后重试一次"""
+        old = self.ensure_auth()
+        try:
+            return self._call(path, payload)
+        except Exception as e:
+            if not self._is_auth_err(e):
+                raise
+            if old == self.token:
+                try:
+                    self.ensure_auth(True)
+                except Exception:
+                    pass
+            return self._call(path, payload)
+
+    # ------------------------------------------------ 播放头
+    def play_headers(self):
+        """对齐 JS PJt()：playRef 缓存 300 秒"""
+        if (_now() - self.play_ref_loaded_at) >= 300:
+            d = None
+            try:
+                d = self.request('/App/UserInfo/getUserInfo', {}) or {}
+            except Exception:
+                d = None
+            ref = str((d or {}).get('playRef') or '').strip()
+            self.play_ref = ref if re.match(r'^https?://', ref, re.I) else DEFAULT_PLAY_REF
+            self.play_ref_loaded_at = _now()
+        return {'User-Agent': PLAY_UA, 'Referer': self.play_ref}
+
+
+# ------------------------------------------------------------------ TVBox 源
 class Spider(_Spider):
-    HOST_NAME = '瓜子影视'
+    HOST_NAME = '瓜子 | 秒播'
 
     def getName(self):
-        return '瓜子影视'
-
-    # 类级默认值：内核不调 init 时也不会 AttributeError
-    _host_idx = 0
-    _host = HOSTS[0]
-    _device_id = '864150601234'
-    _device_key = ''
-    _token = ''
-    _token_id = ''
-    _token_ts = 0
-    _play_ref = DEFAULT_PLAY_REF
-    _play_ref_loaded = False
+        return '瓜子 | 秒播'
 
     def init(self, extend=''):
         self.extend = extend or ''
-        self._cache = {}
-        self._host_idx = 0
-        self._host = HOSTS[0]
-        self._device_id = str(864150060000 + random.randint(0, 9999))
-        auth = _load_auth()
-        self._device_key = str(auth.get('device_key') or '') or _new_device_key()
-        self._token = str(auth.get('token') or '')
-        self._token_id = str(auth.get('token_id') or '')
+        hosts = None
         try:
-            self._token_ts = float(auth.get('token_ts') or 0)
-        except (TypeError, ValueError):
-            self._token_ts = 0
-        self._play_ref = DEFAULT_PLAY_REF
-        self._play_ref_loaded = False
-        try:
-            self._ensure()
+            cfg = json.loads(self.extend)
+            raw = cfg.get('hosts') or cfg.get('url') or cfg.get('urls')
+            if isinstance(raw, str):
+                raw = [x for x in re.split(r'[\s,，|]+', raw) if x]
+            if isinstance(raw, (list, tuple)) and raw:
+                hosts = [x if re.match(r'^https?://', str(x)) else 'https://' + str(x) for x in raw]
         except Exception:
             pass
+        self.client = Client(hosts)
+        return {}
+
+    def _c(self):
+        if not hasattr(self, 'client'):
+            self.client = Client()
+        return self.client
 
     def log(self, msg):
         try:
@@ -453,325 +837,234 @@ class Spider(_Spider):
         except Exception:
             pass
 
-    # ------------------------------------------------------------ 网络
-    def _http(self, url, body):
-        req = urllib.request.Request(url, data=body.encode('utf-8'), method='POST')
-        # 直接赋值绕过 urllib 的 header capitalize（服务端按原样校验）
-        req.headers = headers(self._host, self._device_id)
-        ctx = ssl._create_unverified_context()
-        with urllib.request.urlopen(req, timeout=20, context=ctx) as r:
-            return r.read().decode('utf-8', 'replace')
+    def _filters_for(self, tid):
+        fs = []
+        tid = str(tid)
+        if tid in TYPE_SUBS:
+            fs.append({'key': 'sub', 'name': '类型',
+                       'value': [{'n': n, 'v': v} for n, v in TYPE_SUBS[tid]]})
+        for key, name in (('area', '地区'), ('year', '年份')):
+            fs.append({'key': key, 'name': name,
+                       'value': [{'n': n, 'v': v} for n, v in EXTRA_FILTERS[key]]})
+        return fs
 
-    def _sign(self, req_key, t, keys, token):
-        raw = ('token_id=,token=%s,phone_type=1,request_key=%s,app_id=1,time=%s,keys=%s%s'
-               % (token, req_key, t, keys, SIGN_TAIL))
-        return hashlib.md5(raw.encode('utf-8')).hexdigest().upper()
-
-    def _raw(self, path, payload, token='', tries=None):
-        """按域名轮询发一次请求，返回解密后的 dict"""
-        last = ''
-        tries = tries or len(HOSTS)
-        for _ in range(tries):
-            host = HOSTS[self._host_idx % len(HOSTS)]
-            self._host = host
-            try:
-                k, iv = rnd16(), rnd16()
-                body_json = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-                req_key = AES128(k.encode(), iv.encode()).cbc_encrypt(
-                    body_json.encode('utf-8')).hex().upper()
-                keys = rsa_encrypt_b64(json.dumps({'iv': iv, 'key': k}, separators=(',', ':')))
-                t = str(int(time.time()))
-                form = {'token_id': '', 'token': token, 'phone_type': '1',
-                        'request_key': req_key, 'app_id': '1', 'time': t, 'keys': keys,
-                        'phone_model': 'xiaomi-22081212c', 'ad_version': '1'}
-                form['signature'] = self._sign(req_key, t, keys, token)
-                txt = self._http(host + path, urllib.parse.urlencode(form))
-                js = json.loads(txt)
-                if 'code' in js and str(js.get('code')) != '200':
-                    last = 'code=%s %s' % (js.get('code'), str(js.get('msg'))[:60])
-                    self._host_idx += 1
-                    continue
-                data = js.get('data') or {}
-                if not data.get('response_key'):
-                    return data
-                kv = json.loads(rsa_decrypt_b64(data.get('keys') or '').decode('utf-8'))
-                return json.loads(AES128(kv['key'].encode(), kv['iv'].encode())
-                                  .cbc_decrypt(bytes.fromhex(data['response_key']))
-                                  .decode('utf-8', 'replace'))
-            except Exception as e:
-                last = '%s: %s' % (type(e).__name__, str(e)[:60])
-                self._host_idx += 1
-                time.sleep(0.4)
-        if last:
-            self.log('瓜子 %s 失败 %s' % (path, last))
-        return {}
-
-    def _login(self):
-        """signIn→signUp 注册/登录（对齐 JS 版 $q / VVt，单域名快速切换）"""
-        for name, payload in (
-                ('signIn', {'new_key': self._device_key, 'old_key': OLD_KEY}),
-                ('signUp', {'new_key': self._device_key, 'old_key': OLD_KEY,
-                            'phone_type': 1, 'code': ''})):
-            d = self._raw('/App/Authentication/Device/%s' % name, payload, '', tries=1)
-            tok = str(d.get('token') or '')
-            if tok:
-                self._token = tok
-                self._token_id = str(d.get('app_user_id') or '')
-                self._token_ts = time.time()
-                _save_auth(self)
-                return tok
-        return ''
-
-    def _refresh(self):
-        """对齐 JS 版 jVt/Kf0：token 过期先 refresh，失败再重新登录"""
-        if not self._token:
-            return ''
-        d = self._raw('/App/Authentication/Authenticator/refresh',
-                      {'token_id': self._token_id, 'token': self._token}, self._token, tries=1)
-        tok = str(d.get('token') or '')
-        if tok:
-            self._token = tok
-            self._token_id = str(d.get('app_user_id') or self._token_id)
-            self._token_ts = time.time()
-            _save_auth(self)
-            return tok
-        return ''
-
-    def _ensure(self):
-        """设备注册/登录，拿免费 token（30 分钟有效）；刷新失败换域名重登"""
-        if self._token and time.time() - self._token_ts < 1500:
-            return self._token
-        if self._token and self._refresh():
-            return self._token
-        self._token = ''
-        self._token_id = ''
-        for _ in range(min(3, len(HOSTS))):
-            if self._login():
-                return self._token
-            self._host_idx += 1
-            self._host = HOSTS[self._host_idx % len(HOSTS)]
-        self.log('瓜子 设备登录失败')
-        return ''
-
-    def _post(self, path, payload):
-        self._ensure()
-        d = self._raw(path, payload, self._token)
-        if not d:
-            self._token = ''
-            self._ensure()
-            d = self._raw(path, payload, self._token)
-        return d or {}
-
-    # ------------------------------------------------------------ 数据转换
-    @staticmethod
-    def _videos(lst):
-        out = []
-        for v in lst or []:
-            cont = str(v.get('vod_continu') or '0')
-            out.append({
-                'vod_id': str(v.get('vod_id')),
-                'vod_name': v.get('vod_name') or '',
-                'vod_pic': v.get('vod_pic') or '',
-                'vod_remarks': ('更新至%s集' % cont) if cont not in ('0', '') else '电影',
-                'vod_year': str(v.get('vod_year') or ''),
-                'vod_area': v.get('vod_area') or '',
-            })
-        return out
-
-    def _filters(self):
-        return [{'key': k, 'name': {'area': '地区', 'year': '年份'}[k],
-                 'value': [{'n': n, 'v': v} for n, v in vals]} for k, vals in
-                (('area', FILTERS['area']), ('year', FILTERS['year']))]
-
-    # ------------------------------------------------------------ 首页 / 分类
+    # ------------------------------------------------ 首页 / 分类 / 搜索
     def homeContent(self, filter):
-        classes = [{'type_name': n, 'type_id': i} for n, i in CATES]
-        return {'class': classes, 'filters': {i: self._filters() for _, i in CATES},
-                'list': self.homeVideoContent().get('list', [])}
+        return {
+            'class': [{'type_name': n, 'type_id': i} for n, i in CATES],
+            'filters': {i: self._filters_for(i) for _, i in CATES},
+            'list': self.homeVideoContent().get('list', []),
+        }
 
     def homeVideoContent(self):
-        data = self._post('/App/IndexList/indexList',
-                          {'area': '0', 'sub': '5', 'year': '0', 'pageSize': '30',
-                           'sort': 'd_id', 'page': 1, 'tid': '1'})
-        return {'list': self._videos(data.get('list'))}
+        """对齐 sky home()：bannerInfo 广告 + /App/IndexList/index 全部板块"""
+        c = self._c()
+        out = []
+        try:
+            d = c.request('/App/IndexList/index', {'ns': '', 'nt': str(_now()), 'pid': '1'}) or {}
+            for block in d.get('list') or []:
+                if isinstance(block, dict):
+                    out.extend(_videos(block.get('list')))
+        except Exception as e:
+            self.log('首页 index 失败 %s' % e)
+        try:
+            b = c.request('/App/Ad/bannerInfo', {'pid': '1'}) or {}
+            ads = _videos(b.get('list'))
+            if ads:
+                out = ads + out
+        except Exception:
+            pass
+        return {'list': out}
 
     def categoryContent(self, tid, pg, filter, extend):
+        c = self._c()
         tid = str(tid)
+        try:
+            page = max(1, int(pg))
+        except Exception:
+            page = 1
         ext = extend or {}
+        sub = str(ext.get('sub') or ext.get('class') or DEFAULT_SUB.get(tid, ''))
+        d = c.request('/App/IndexList/indexList', {
+            'area': str(ext.get('area') or '0'),
+            'sub': sub,
+            'year': str(ext.get('year') or '0'),
+            'pageSize': str(PAGE_SIZE),
+            'sort': str(ext.get('sort') or 'd_id'),
+            'page': str(page),
+            'tid': tid,
+        }) or {}
+        lst = _videos(d.get('list'))
+        return {
+            'list': lst,
+            'page': page,
+            'pagecount': page + 1 if len(lst) >= PAGE_SIZE else max(1, page),
+            'limit': PAGE_SIZE,
+            'total': 0,
+        }
+
+    def searchContent(self, key, quick, pg=1):
+        c = self._c()
         try:
             page = int(pg)
         except Exception:
             page = 1
-        sub = str(ext.get('sub') or DEFAULT_SUB.get(tid, ''))
-        data = self._post('/App/IndexList/indexList', {
-            'area': str(ext.get('area') or '0'),
-            'sub': sub,
-            'year': str(ext.get('year') or '0'),
-            'pageSize': '30',
-            'sort': str(ext.get('sort') or 'd_id'),
-            'page': page,
-            'tid': tid,
-        })
-        lst = data.get('list') or []
-        total = int(data.get('total') or 0)
-        return {'list': self._videos(lst), 'page': page,
-                'pagecount': max(1, int(math.ceil(total / 30.0))) if total else page + 1,
-                'limit': 30, 'total': total}
+        if page > 1:
+            return {'list': [], 'page': page, 'pagecount': 1, 'total': 0}
+        d = c.request('/App/Index/findMoreVod', {
+            'keywords': str(key or '').strip(), 'ns': '', 'nt': str(_now()), 'order_val': '1',
+        }) or {}
+        lst = _videos(d.get('list'))
+        return {'list': lst, 'page': 1, 'pagecount': 1, 'total': len(lst)}
 
-    def searchContent(self, key, quick, pg=1):
-        data = self._post('/App/Index/findMoreVod',
-                          {'keywords': key, 'ns': '', 'nt': str(int(time.time())),
-                           'order_val': '1'})
-        return {'list': self._videos(data.get('list')), 'page': 1, 'pagecount': 1}
-
-    # ------------------------------------------------------------ 详情
-    def detailContent(self, ids):
-        did = str(ids[0]).split('/')[0].split('@')[0]
-        self._ensure()
-        info = (self._post('/App/IndexPlay/playInfo',
-                           {'token_id': self._token_id, 'vod_id': did,
-                            'mobile_time': str(int(time.time())),
-                            'token': self._token}) or {}).get('vodInfo') or {}
-        vurl = self._post('/App/Resource/Vurl/show',
-                          {'vurl_cloud_id': '2', 'vod_d_id': did}) or {}
-        items = vurl.get('list') or []
-
-        # 按清晰度聚合：同一清晰度 -> 一条线路，内含全部集。
-        # play id 与能播的 JS 版一致：标题$完整param&_client_ts=纳秒||该集可用档位@…
-        # 只抽 vurl_id 会让 showOne 报「403 vurl_id 不能为空」（标题$前缀被当成 id）。
-        lines = {}
-        ts = str(time.time_ns())
-        for it in items:
-            title = _clean_title(str(it.get('title') or '').strip() or '正片')
-            plays = it.get('play') or {}
-            avail = []
-            for res in RES_ORDER:
-                p = plays.get(res) or {}
-                if str(p.get('show_type') or '') == '2':   # 该档位不可用（需会员/下架）
-                    continue
-                param = str(p.get('param') or '').strip()
-                if not param:
-                    continue
-                avail.append((res, param))
-            for res, param in avail:
-                # 去掉上游自带的旧 _client_ts，换成播放时刻的时间戳
-                param = re.sub(r'&_client_ts=[^&]*', '', param)
-                pid = '%s$%s&_client_ts=%s||%s' % (title, param, ts, '@'.join(r for r, _ in avail))
-                lines.setdefault(res, []).append(pid)
-
-        order = sorted(lines.keys(), key=lambda x: -int(x) if str(x).isdigit() else 0)
-        remarks = str(info.get('vod_use_content') or info.get('vod_blurb') or '')
-        tag = ''
-        first = (items[0].get('pay_type') if items else '') or ''
-        if str(first) == '1':
-            tag = '·VIP' if str(items[0].get('pay_unlocked') or '0') != '1' else ''
-        base_remark = ('更新至%s集' % info.get('vod_continu')) if str(info.get('vod_continu') or '0') != '0' else '电影'
-        return {'list': [{
-            'vod_id': did,
-            'vod_name': info.get('vod_name') or '',
-            'vod_pic': info.get('vod_pic') or '',
-            'vod_year': str(info.get('vod_year') or ''),
-            'vod_area': info.get('vod_area') or '',
-            'vod_director': info.get('vod_director') or '',
-            'vod_actor': info.get('vod_actor') or '',
-            'vod_remarks': base_remark + tag,
-            'vod_content': re.sub(r'<[^>]+>', '', remarks),
-            'vod_play_from': '$$$'.join(['%sP' % r for r in order]) or '瓜子',
-            'vod_play_url': '$$$'.join(['#'.join(lines[r]) for r in order]) or '',
-        }]}
-
-    # ------------------------------------------------------------ 播放
-    def _get_play_ref(self):
-        """播放直链要带 playRef 作 Referer，否则 403（对齐 JS 版 JVt，只拉一次）"""
-        if getattr(self, '_play_ref_loaded', False):
-            return self._play_ref or DEFAULT_PLAY_REF
-        self._play_ref_loaded = True
+    # ------------------------------------------------ 详情
+    def _detail_one(self, did):
+        """对齐 sky _Jt()：playInfo -> Vod/showOne -> 各云 Vurl/show 生成多线路"""
+        c = self._c()
+        o = (c.request('/App/IndexPlay/playInfo', {'vod_id': did}) or {}).get('vodInfo') or {}
+        if not o.get('vod_name'):
+            self.log('详情获取失败 vod_id=%s' % did)
+            return None
+        clouds = []
         try:
-            d = self._post('/App/UserInfo/getUserInfo', {})
-            ref = str(d.get('playRef') or '').strip()
-            if ref.startswith('http'):
-                self._play_ref = ref
+            m = c.request('/App/Resource/Vod/showOne', {'d_id': did}) or {}
+            for x in m.get('vurl_clouds') or []:
+                if isinstance(x, dict) and x.get('id'):
+                    clouds.append(str(x.get('id')))
         except Exception:
             pass
-        return self._play_ref or DEFAULT_PLAY_REF
+        seen = set()
+        cloud_list = []
+        for cid in ['2'] + clouds:
+            if cid not in seen:
+                seen.add(cid)
+                cloud_list.append(cid)
+        lines = []
+        for cid in cloud_list:
+            try:
+                g = c.request('/App/Resource/Vurl/show', {
+                    'vurl_cloud_id': cid, 'vod_d_id': did}) or {}
+                y = g.get('list') or []
+                eps = []
+                for idx, item in enumerate(y):
+                    if not isinstance(item, dict):
+                        continue
+                    plays = item.get('play')
+                    if not isinstance(plays, dict):
+                        continue
+                    title = (o.get('vod_name') if len(y) == 1
+                             else (str(item.get('title') or '').strip() or str(idx + 1)))
+                    avail = []
+                    for res, p in plays.items():
+                        if not isinstance(p, dict):
+                            continue
+                        if str(p.get('show_type') or '') == '2':
+                            continue
+                        param = str(p.get('param') or '').strip()
+                        if not _raw_params(param).get('vurl_id'):
+                            continue
+                        avail.append((str(res), param))
+                    if not avail:
+                        continue
+                    avail.sort(key=lambda kv: _res_rank(kv[0]), reverse=True)
+                    param0 = avail[0][1]
+                    rp = _raw_params(param0)
+                    if not rp.get('vod_id') and not rp.get('vod_d_id'):
+                        param0 = param0 + '&vod_id=' + did
+                    tiers = '@'.join(r for r, _ in avail)
+                    eps.append('%s$%s||%s' % (_clean_title(title), param0, tiers))
+                if eps:
+                    lines.append(('%s%d' % (LINE_BASE, len(lines) + 1), eps))
+            except Exception as e:
+                self.log('线路 cloud=%s 失败 %s' % (cid, e))
+        if not lines:
+            return None
+        content = str(o.get('vod_use_content') or '')
+        return {
+            'vod_id': did,
+            'vod_name': o.get('vod_name') or '',
+            'vod_pic': o.get('vod_pic') or '',
+            'vod_year': str(o.get('vod_year') or ''),
+            'vod_area': o.get('vod_area') or '',
+            'vod_actor': o.get('vod_actor') or '',
+            'vod_director': o.get('vod_director') or '',
+            'vod_content': re.sub(r'<[^>]+>', '', content),
+            'vod_remarks': str(o.get('new_continue') or ''),
+            'vod_play_from': '$$$'.join(n for n, _ in lines),
+            'vod_play_url': '$$$'.join('#'.join(e) for _, e in lines),
+        }
 
-    def _play_header(self):
-        return {'User-Agent': PLAY_UA, 'Referer': self._get_play_ref()}
+    def detailContent(self, ids):
+        out = []
+        for raw in ids or []:
+            did = str(raw).split('|')[0].split('/')[0].split('@')[0].strip()
+            if not did:
+                continue
+            try:
+                d = self._detail_one(did)
+            except Exception as e:
+                self.log('详情异常 id=%s %s' % (did, e))
+                d = None
+            if d:
+                out.append(d)
+        return {'list': out}
 
-    def _probe(self, url, hdr):
-        """探测直链：返回 HTTP 状态码，0 表示网络异常（此时仍把地址交给播放器）"""
-        try:
-            req = urllib.request.Request(url, headers=hdr, method='GET')
-            ctx = ssl._create_unverified_context()
-            with urllib.request.urlopen(req, timeout=6, context=ctx) as r:
-                return r.status
-        except urllib.error.HTTPError as e:
-            return e.code
-        except Exception:
-            return 0
-
-    def _reset_auth(self):
-        """参考 App：直链 403 时换设备号重新注册并刷新 token"""
-        self._token = ''
-        self._token_id = ''
-        self._token_ts = 0
-        self._device_key = _new_device_key()
-        for _ in range(min(3, len(HOSTS))):
-            if self._login():
-                break
-            self._host_idx += 1
-            self._host = HOSTS[self._host_idx % len(HOSTS)]
-        if self._token:
-            self._refresh()
-
+    # ------------------------------------------------ 播放
     def playerContent(self, flag, id, vipFlags):
-        """对齐能播的 JS 版 play()：showOne 直接透传 Vurl/show 下发的完整 param。"""
-        url = ''
-        hdr = self._play_header()
-        res = {}
+        """对齐 sky play()：档位降序逐个 showOne，最多 5 次，URL 剩余有效期 >= 120s 才返回"""
+        c = self._c()
+        raw = str(id or '')
+        u = _parse_play_id(raw)
         try:
-            params, tiers = _parse_play_id(id)
-            if not params.get('vurl_id'):
-                self.log('瓜子 播放参数错误：缺少 vurl_id')
-                return {'parse': 0, 'playUrl': '', 'url': '', 'header': hdr}
-            self._ensure()
-            # 档位优先级：param 自带 > 线路 flag（如 1080P）> || 档位列表最高档
-            if not params.get('resolution'):
-                flag_res = re.sub(r'[^0-9]', '', str(flag or ''))
-                tier_res = [str(x) for x in tiers if str(x).isdigit()]
-                params['resolution'] = flag_res or (max(tier_res, key=int) if tier_res else '1080')
-            for attempt in (0, 1):
-                payload = dict(params)
-                payload.pop('_client_ts', None)
-                payload['_client_ts'] = str(time.time_ns())
-                payload['mobile_time'] = str(int(time.time()))
-                payload['rand'] = str(abs(random.randint(0, 2147483647)))
-                payload.setdefault('type', 'play')
-                d = self._post('/App/Resource/VurlDetail/showOne', payload) or {}
-                u = str(d.get('url') or '').strip()
-                if not u:
-                    self.log('瓜子 无直链 state=%s vip=%s' % (d.get('state'), d.get('vip')))
-                    break
-                code = self._probe(u, hdr)
-                if code == 403 and attempt == 0:
-                    self.log('瓜子 直链 403，换设备重新登录重试')
-                    self._reset_auth()
-                    hdr = self._play_header()
-                    continue
-                # 对齐 JS 版：重登后仍 403 也把地址交给播放器（探测头/出口与播放器可能不同）
-                if code == 403:
-                    self.log('瓜子 直链探测 403，仍交给播放器尝试')
-                url = u
-                break
+            hdr = c.play_headers()
+        except Exception:
+            hdr = {'User-Agent': PLAY_UA, 'Referer': DEFAULT_PLAY_REF}
+        if not u.get('vurl_id'):
+            self.log('播放参数错误：缺少 vurl_id')
+            return {'parse': 0, 'playUrl': '', 'url': '', 'header': hdr}
+        did = u.get('vod_id') or ''
+        tiers = []
+        if '||' in raw:
+            tiers = [t for t in raw.split('||', 1)[1].split('@') if t]
+        if u.get('resolution'):
+            tiers.append(u['resolution'])
+        seen = set()
+        tiers = [t for t in tiers if not (t in seen or seen.add(t))]
+        tiers.sort(key=_res_rank, reverse=True)
+        if not tiers:
+            tiers = ['1080', '720', '480']
+        tried = False
+        try:
+            c.ensure_auth()
+            for A in tiers:
+                payload = {
+                    'domain_type': u.get('domain_type') or '8',
+                    'vod_id': did,
+                    'type': 'play',
+                    'resolution': A,
+                    'vurl_id': u.get('vurl_id'),
+                }
+                for S in range(PLAY_RETRIES):
+                    d = c.request('/App/Resource/VurlDetail/showOne', payload) or {}
+                    url = str(d.get('url') or d.get('play_url') or d.get('m3u8_url') or '').strip()
+                    if not re.match(r'^https?://', url, re.I):
+                        break
+                    ttl = _url_ttl(url, c._khe())
+                    if ttl is None or ttl >= URL_MIN_TTL:
+                        out = {'parse': 0, 'playUrl': '', 'url': url, 'header': hdr}
+                        if '.m3u8' in url.lower():
+                            out['format'] = 'application/vnd.apple.mpegurl'
+                        return out
+                    tried = True
+                    if S + 1 < PLAY_RETRIES:
+                        time.sleep((120 + S * 80) / 1000.0)
         except Exception as e:
-            self.log('瓜子 播放异常 %s' % e)
-        out = {'parse': 0, 'playUrl': '', 'url': url, 'header': hdr}
-        if '.m3u8' in url.lower():
-            out['format'] = 'application/vnd.apple.mpegurl'
-        return out
+            self.log('播放异常 %s' % e)
+        self.log('播放地址已过期或有效期不足' if tried else '播放地址为空')
+        return {'parse': 0, 'playUrl': '', 'url': '', 'header': hdr}
 
     def isVideoFormat(self, url):
-        return any(x in (url or '').lower() for x in ('.m3u8', '.mp4', '.flv', '.mkv'))
+        return any(x in str(url or '').lower() for x in ('.m3u8', '.mp4', '.flv', '.mkv'))
 
     def manualVideoCheck(self):
         return False
