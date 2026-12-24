@@ -261,6 +261,127 @@ def _v51_preload(vid):
             continue
     return None
 
+
+# ===== 创作者合集(1003) 分集(1001) 取流 =====
+# 对齐 hongguo-android 0.9.4-beta.4 MobilePlayerV5.requestAlbumChild：
+# 合集元数据是 1003，但取流只认子剧 series_id + content_type=1001；官方按
+# PRELOAD → PLAYER → SINGLE 顺序试，且不允许回落到普通剧/官网兜底（会拿到合集预览）。
+def _album_child_model(data, vid, single=False):
+    """从合集取流响应 data 里严格抠出本分集的 video_model；结构不符返回 None。"""
+    if not isinstance(data, dict):
+        return None
+    group = data.get("1001")
+    if isinstance(group, dict):
+        row = group.get(vid)
+        if not isinstance(row, dict):
+            return None
+    elif ("1004" in data) or ("1" in data):
+        return None
+    elif isinstance(data.get("video_model_data"), dict):
+        row = data["video_model_data"].get(vid)
+        if not isinstance(row, dict):
+            return None
+    elif single and vid not in data and isinstance(data.get("video_model"), (str, dict)):
+        row = data
+    else:
+        row = data.get(vid)
+        if not isinstance(row, dict):
+            return None
+    if row.get("disable_play") or row.get("is_private"):
+        return None
+    raw = row.get("video_model")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    if not (isinstance(raw.get("video_list"), (list, tuple)) and raw["video_list"]):
+        return None
+    return raw
+
+
+def _v51_album(vid):
+    """合集分集取流：v0.16.36 同款 74732 签名 + 官方三路线体（PRELOAD/PLAYER/SINGLE）。
+    返回 video_model dict；失败 None。"""
+    vid = str(vid or "").split("@")[0].strip()
+    if not vid.isdigit():
+        return None
+    dev = _v51_dev()
+    if dev.get("reg") != 1:
+        return None
+    now_ms = int(time.time() * 1000)
+    pairs = [
+        ("aid", "8662"), ("app_name", "novelread"), ("version_code", "74732"),
+        ("version_name", "7.4.7.32"), ("update_version_code", "74732"),
+        ("manifest_version_code", "74732"), ("os", "android"), ("ssmix", "a"),
+        ("channel", "update_64"), ("device_platform", "android"),
+        ("device_type", "25053RT47C"), ("device_brand", "Redmi"),
+        ("os_version", "16"), ("os_api", "36"), ("ac", "wifi"),
+        ("language", "zh"), ("host_abi", "arm64-v8a"),
+        ("iid", dev["iid"]), ("cdid", dev["cdid"]), ("device_id", dev["did"]),
+        ("_rticket", str(now_ms)),
+    ]
+    pre_payload = {
+        "biz_param": {
+            "detail_page_version": 0, "device_level": 2, "disable_digg_stat": False,
+            "disable_video_relate_book": False, "need_all_video_definition": True,
+            "need_mp4_align": False, "use_os_player": False, "use_server_dns": False,
+            "video_platform": 1024,
+        },
+        "mixed_video_id_map": {"1001": [vid]}, "dr_scene": "preload",
+    }
+    player_payload = {
+        "biz_param": {
+            "detail_page_version": 0, "device_level": 1, "disable_digg_stat": False,
+            "disable_video_relate_book": False, "need_all_video_definition": True,
+            "need_mp4_align": False, "use_os_player": False, "use_server_dns": False,
+            "video_platform": 1024, "caller_scene": "player",
+        },
+        "mixed_video_id_map": {"1001": [vid]}, "dr_scene": "player",
+    }
+    single_payload = {
+        "biz_param": {
+            "detail_page_version": 0, "device_level": 3, "need_all_video_definition": True,
+            "need_mp4_align": False, "use_os_player": False, "use_server_dns": False,
+            "video_platform": 3, "disable_digg_stat": False, "source": 9,
+            "from_video_id": "",
+        },
+        "video_id": vid, "content_type": 1001,
+    }
+    routes = (
+        ("PRELOAD", "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1", pre_payload, False),
+        ("PLAYER", "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1", player_payload, False),
+        ("SINGLE", "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/", single_payload, True),
+    )
+    for name, base, payload, single in routes:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        gz = gzip.compress(raw)
+        try:
+            url, sh = _v5_sign_playback(base, pairs, gz, now_ms, dev["pNonce"], dev["pStart"], field21=369)
+            hdrs = {"User-Agent": V5_PRELOAD_UA, "Accept": "application/json",
+                    "Content-Encoding": "gzip"}
+            hdrs.update(sh)
+            r = _v51_http().post(url, headers=hdrs, data=gz, timeout=10)
+            if r.status_code != 200 or not r.content:
+                continue
+            j = r.json()
+            if str(j.get("code", j.get("Code", -1))) != "0":
+                continue
+            model = _album_child_model(j.get("data") or {}, vid, single)
+            if model:
+                try:
+                    _hgv5_log("album v5 %s ok %s (%d bytes, %d tiers)"
+                              % (vid, name, len(r.content), len(model.get("video_list") or [])))
+                except Exception:
+                    pass
+                return model
+        except Exception:
+            continue
+    return None
+
+
 KDF_SALT = bytes.fromhex(
     "4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524"
     "f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58"
@@ -1549,16 +1670,23 @@ _QUALITY_LINE_NAME_TO_Q = {
 }
 
 
-def _split_episode_token(token: str) -> tuple[str, str]:
-    """把 'hg-episode-v1:<q>:<vid>' 解析为 (清晰度, vid)；兼容旧格式 'hg-episode-v1:<vid>'。"""
+def _split_episode_token(token: str) -> tuple[str, str, int]:
+    """把 'hg-episode-v1:<q>:<vid>[@<ct>]' 解析为 (清晰度, vid, content_type)；
+    兼容旧格式 'hg-episode-v1:<vid>'。@1001 表示创作者合集分集（合集子剧）。"""
     body = str(token or "")
     if body.startswith(EPISODE_PREFIX):
         body = body[len(EPISODE_PREFIX):]
+    ct = 0
+    if "@" in body:
+        head_ct, _, tail_ct = body.rpartition("@")
+        if tail_ct.isdigit():
+            body = head_ct
+            ct = int(tail_ct)
     if ":" in body:
         head, tail = body.split(":", 1)
         if head.isdigit():
-            return head, tail
-    return "1080", body
+            return head, tail, ct
+    return "1080", body, ct
 
 # 官网搜索 SSR 固定约 10 条且几乎不认 page；用多关键词轮换实现“翻页”
 # 注：AI剧/AI漫剧 这套内容类型已按需求移除（与“漫剧”分类逐字重复），故不留 AI 专用关键词。
@@ -2999,7 +3127,8 @@ def _ep_pref_mark(single: bool) -> None:
         _EP_PREF["single"] = single
 
 
-def _video_model_rotating(video_id: str, config: Mapping[str, Any]) -> dict[str, Any]:
+def _video_model_rotating(video_id: str, config: Mapping[str, Any],
+                          ct_hint: int = 0) -> dict[str, Any]:
     last_err: BaseException | None = None
     # 2026-11-10 18:39 真机取流实测（同一分钟里换 5 个 vid 各试 5 次、
     # 两个 host 交替、每次现场注册新设备号，全部 HTTP 200 + 空体；80 秒后再试仍空，
@@ -3007,7 +3136,7 @@ def _video_model_rotating(video_id: str, config: Mapping[str, Any]) -> dict[str,
     # 不是设备号被风控、也不是某个 vid 坏了。短重试只能抓住「波刚到尾巴」这种运气，
     # 所以这里给 5 轮（每轮新设备号 + 两个 host 交替 + 逐步退避，总耗时压在 3 秒级），
     # 拿不到就快速失败，由上层挂后台继续试，别让播放器干等十几秒。
-    for attempt in range(5):
+    for attempt in range(2 if int(ct_hint or 0) == 1001 else 5):
         # 每一轮按「端点（multi/single）× 签名（hiker/sixgod）」组合各打一次，
         # 两组都优先上次成功的那种。兜底不只认「空体」——签名被风控或端点停服
         # 时服务端也可能回 HTTP 4xx，任何非网络层错误都继续试下一组合。
@@ -3022,7 +3151,8 @@ def _video_model_rotating(video_id: str, config: Mapping[str, Any]) -> dict[str,
                 endpoint = VIDEO_URL if attempt % 2 == 0 else VIDEO_URL_ALT
             for idx, sign_mode in enumerate(modes):
                 try:
-                    model = _video_model(video_id, config, endpoint, sign_mode, single=single)
+                    model = _video_model(video_id, config, endpoint, sign_mode, single=single,
+                                         ct_hint=ct_hint)
                     _sign_pref_mark(sign_mode)
                     _ep_pref_mark(single)
                     return model
@@ -3059,8 +3189,9 @@ _WARM_WINDOW = 180.0
 _WARM_INTERVAL = 4.0
 
 
-def _warm_burst(video_id: str, config: Mapping[str, Any], quality: str) -> None:
-    key = "%s|%s" % (video_id, quality)
+def _warm_burst(video_id: str, config: Mapping[str, Any], quality: str,
+                ct_hint: int = 0) -> None:
+    key = "%s|%s|%s" % (video_id, quality, ct_hint)
     with _WARM_LOCK:
         if key in _WARM_ACTIVE or len(_WARM_ACTIVE) >= 2:
             return
@@ -3072,7 +3203,7 @@ def _warm_burst(video_id: str, config: Mapping[str, Any], quality: str) -> None:
             while time.time() < deadline:
                 time.sleep(_WARM_INTERVAL)
                 try:
-                    _stream_session(video_id, dict(config or {}), quality)
+                    _stream_session(video_id, dict(config or {}), quality, ct_hint=ct_hint)
                 except Exception:
                     continue
                 return
@@ -3088,9 +3219,11 @@ def _warm_burst(video_id: str, config: Mapping[str, Any], quality: str) -> None:
 
 
 def _stream_session(video_id: str, config: Mapping[str, Any], quality: str = "1080",
-                    force: bool = False) -> "_StreamSession":
+                    force: bool = False, ct_hint: int = 0) -> "_StreamSession":
     quality = quality if quality in _QUALITY_LINE_NAME_TO_Q else "1080"
     cache_key = "%s|%s" % (video_id, quality)
+    if int(ct_hint or 0) == 1001:
+        cache_key = "%s|%s|1001" % (video_id, quality)
     leader = False
     event = None
     if not force:
@@ -3121,7 +3254,7 @@ def _stream_session(video_id: str, config: Mapping[str, Any], quality: str = "10
         # 上游偶发抖动（同一集首次 502、重试即通）——冷启动这里做短重试。
         for _attempt in range(3):
             try:
-                model = _video_model_rotating(video_id, config)
+                model = _video_model_rotating(video_id, config, ct_hint=ct_hint)
                 rows = _video_list_from_model(model)
                 key_seed = _key_seed_from_model(model) or ""
                 # 按模型里真实存在的档位排，按与用户所选档的接近程度降序，绝不跳档乱配。
@@ -3351,11 +3484,13 @@ class _StreamHandler(BaseHTTPRequestHandler):
         video_id = (query.get("vid") or query.get("id") or [""])[0]
         if not video_id:
             video_id = parsed.path.rsplit("/", 1)[-1].split(".")[0]
+        ct_raw = (query.get("ct") or ["0"])[0]
         return {
             "vid": video_id if video_id.isdigit() else "",
             "quality": (query.get("q") or ["1080"])[0],
             "device_id": (query.get("did") or [""])[0],
             "install_id": (query.get("iid") or [""])[0],
+            "ct": int(ct_raw) if str(ct_raw).isdigit() else 0,
         }
 
     def _fail(self, code: int, message: bytes) -> None:
@@ -3493,6 +3628,7 @@ class _StreamHandler(BaseHTTPRequestHandler):
                     "install_id": params["install_id"],
                 },
                 params["quality"],
+                ct_hint=params.get("ct") or 0,
             )
         except Exception as exc:
             # 把真实原因回吐给壳的播放日志，避免只看到一句没头没脑的
@@ -3505,6 +3641,7 @@ class _StreamHandler(BaseHTTPRequestHandler):
                         params["vid"],
                         {"device_id": params["device_id"], "install_id": params["install_id"]},
                         params["quality"],
+                        ct_hint=params.get("ct") or 0,
                     )
                     reason = reason + "（站点正处在空体高峰，后台已在自动重试，过 1 分钟再点一次即可）"
                 except Exception:
@@ -3566,6 +3703,7 @@ class _StreamHandler(BaseHTTPRequestHandler):
                             },
                             params["quality"],
                             force=True,
+                            ct_hint=params.get("ct") or 0,
                         )
                     except Exception:
                         time.sleep(0.6)
@@ -5981,7 +6119,15 @@ def _hiker_query(params: Mapping[str, Any]) -> str:
 
 
 def _video_model(video_id: str, config: Mapping[str, Any], video_url: str | None = None,
-                 sign_mode: str = "sixgod", single: bool = False) -> dict[str, Any]:
+                 sign_mode: str = "sixgod", single: bool = False,
+                 ct_hint: int = 0) -> dict[str, Any]:
+    # 2026-12-24: 创作者合集分集(content_type=1001) 走官方专辑子剧链路，只认
+    # PRELOAD/PLAYER/SINGLE 三路线体；不回落普通剧/官网（会拿到合集预览）。
+    if int(ct_hint or 0) == 1001:
+        _album_model = _v51_album(_text(video_id).split("@")[0].strip())
+        if _album_model:
+            return _album_model
+        raise HongguoPluginError("合集分集取流失败(ct=1001)")
     # 2026-11-16: v0.16.5 MedusaV5 真签名（medusa 字段6=license 修复，真网 6/6 成功）。
     # 置于老签名之前作为主力——老链路 (_core_sixgod) 恒回试看/空体；V5 失败才回落老逻辑。
     # ===== V51-CALL-MARK =====
@@ -6293,6 +6439,20 @@ def _definition_of(item: Mapping[str, Any]) -> str:
         hint = _quality_hint(value)
         if hint:
             return hint
+    # 创作者合集分集(1001) 的档位没有 video_meta/definition，只有
+    # gear_des_key 第 4 段（如 '4:720p'）和 quality_type（10=720/40=360）。
+    gear = str(item.get("gear_des_key") or "")
+    for part in gear.split("|"):
+        key, sep, val = part.partition(":")
+        if sep and key.strip() == "4":
+            hint = _quality_hint(val)
+            if hint:
+                return hint
+    qt = item.get("quality_type")
+    if qt is not None:
+        mapped = _QTYPE_TO_Q.get(str(qt))
+        if mapped:
+            return mapped
     return ""
 
 def _select_quality(video_list: Any, wanted: str = "1080") -> tuple[str, dict[str, Any]]:
@@ -6692,6 +6852,7 @@ def _hg_slim(sd):
         "celebrities": [{"nickname": n} for n in cele if n],
         "vid_list": [str(x) for x in (sd.get("vid_list") or [])],
         "season_info": sd.get("season_info") if isinstance(sd.get("season_info"), dict) else {},
+        "album": bool(sd.get("album")),
     }
 
 
@@ -8409,6 +8570,7 @@ class Spider(_BaseSpider):
             pass
         play_from = []
         play_url = []
+        _alb_ct = "@1001" if s.get("album") else ""
         if len(seasons) > 1:
             # 多季：一季一条线路，画质固定超清（1080），线路名「第一季 超清」
             used = set()
@@ -8431,8 +8593,9 @@ class Spider(_BaseSpider):
                 label = (label_of.get(id(d), u"红果") + u" 超清")
                 if label in play_from:
                     label = label + u"2"
+                _dsuf = "@1001" if d.get("album") else ""
                 eps = "#".join(
-                    "%d%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, "1080", v)
+                    "%d%s%s%s:%s%s" % (i + 1, "$", EPISODE_PREFIX, "1080", v, _dsuf)
                     for i, v in enumerate(evids)
                 )
                 play_from.append(label)
@@ -8442,7 +8605,7 @@ class Spider(_BaseSpider):
             # 用小包场景(100~180集)继续给多档画质；超长剧(如1000集)收敛为单条超清线路。
             if len(vids) > 200:
                 eps = "#".join(
-                    "%d%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, "1080", str(v))
+                    "%d%s%s%s:%s%s" % (i + 1, "$", EPISODE_PREFIX, "1080", str(v), _alb_ct)
                     for i, v in enumerate(vids)
                 )
                 play_from.append(u"超清")
@@ -8450,7 +8613,7 @@ class Spider(_BaseSpider):
             else:
                 for q, line_name in _HG_QUALITY_LINES:
                     eps = "#".join(
-                        "%d%s%s%s%s:%s" % (i + 1, "$", EPISODE_PREFIX, q, "", str(v))
+                        "%d%s%s%s%s:%s%s" % (i + 1, "$", EPISODE_PREFIX, q, "", str(v), _alb_ct)
                         for i, v in enumerate(vids)
                     )
                     play_from.append(line_name)
@@ -8476,7 +8639,7 @@ class Spider(_BaseSpider):
         self._adopt_working_pair()
         # 从线路名（flag，如“红果超清/红果高清”）与集 token 双路解析清晰度。
         # token 已是 'hg-episode-v1:<q>:<vid>'，flag 用于旧壳只传线路名时兜底。
-        token_q, vid = _split_episode_token(id)
+        token_q, vid, ct_hint = _split_episode_token(id)
         line_q = "1080"
         for name_key, candidate_q in _QUALITY_LINE_NAME_TO_Q.items():
             if name_key in str(flag or ""):
@@ -8506,13 +8669,13 @@ class Spider(_BaseSpider):
         cfg = {"device_id": self.device_id or "", "install_id": self.install_id or ""}
         session = None
         try:
-            session = _stream_session(vid, cfg, q)
+            session = _stream_session(vid, cfg, q, ct_hint=ct_hint)
         except Exception:
             session = None
         # 2026-11-24: App 取流链路(v51/v5/tab/direct)因上游频率限制或封禁全部回空时,
         # 先用官网公开兜底接口拿完整 360p H.264 MP4(非 10 秒 SEO 试看), 保证能播完整正片。
         # 本机流服务/壳代理都依赖 session, 无 session 时它们只会拿到空流 -> 不能播放。
-        if session is None and str(vid).isdigit():
+        if session is None and str(vid).isdigit() and not ct_hint:
             try:
                 _web_full = _web_fallback_url(str(vid))
             except Exception:
@@ -8550,14 +8713,15 @@ class Spider(_BaseSpider):
 
         port = _try_start_server(1.5 if plain_url else 3.0)
         if port:
-            query = urlencode(
-                {
-                    "vid": vid,
-                    "q": q,
-                    "did": self.device_id or "",
-                    "iid": self.install_id or "",
-                }
-            )
+            _qp = {
+                "vid": vid,
+                "q": q,
+                "did": self.device_id or "",
+                "iid": self.install_id or "",
+            }
+            if ct_hint:
+                _qp["ct"] = str(ct_hint)
+            query = urlencode(_qp)
             result = {
                 "parse": 0,
                 "jx": 0,
@@ -8588,15 +8752,16 @@ class Spider(_BaseSpider):
             proxy = ""
         if proxy:
             sep = "&" if "?" in proxy else "?"
-            url = proxy + sep + urlencode(
-                {
-                    "vid": vid,
-                    "q": q,
-                    "hg": "cenc",
-                    "did": self.device_id or "",
-                    "iid": self.install_id or "",
-                }
-            )
+            _pxq = {
+                "vid": vid,
+                "q": q,
+                "hg": "cenc",
+                "did": self.device_id or "",
+                "iid": self.install_id or "",
+            }
+            if ct_hint:
+                _pxq["ct"] = str(ct_hint)
+            url = proxy + sep + urlencode(_pxq)
             return {
                 "parse": 0,
                 "jx": 0,
@@ -8870,6 +9035,31 @@ def _app_search_v093(keyword, page=1):
         vd = vd[0] if isinstance(vd, list) and vd else (vd if isinstance(vd, dict) else {})
         detail = cell.get("video_detail") if isinstance(cell.get("video_detail"), dict) else {}
         inner = vd.get("video_detail") if isinstance(vd.get("video_detail"), dict) else {}
+        # 创作者合集(1003)：搜索卡自身没有 episode_cnt，信息都在 album_info 里
+        # （对齐 hongguo-android 0.9.4 CreatorAlbum.searchCard）。
+        if _text(vd.get("content_type")) == "1003":
+            alb = vd.get("album_info") if isinstance(vd.get("album_info"), dict) else {}
+            try:
+                acnt = int(alb.get("episode_cnt") or 0)
+            except (TypeError, ValueError):
+                acnt = 0
+            atitle = re.sub(r"<[^>]+>", "", _text(alb.get("title"))).strip()
+            aid = _text(alb.get("album_id_str")) or _text(alb.get("album_id"))
+            if alb and acnt > 0 and atitle and (not aid or aid == sid) and not (
+                    alb.get("disable_play") or alb.get("is_private")):
+                aauthor = ""
+                try:
+                    aauthor = _text(((alb.get("ugc_user_info") or {}).get("base_info") or {}).get("user_name"))
+                except Exception:
+                    aauthor = ""
+                seen.add(sid)
+                out.append({
+                    "vod_id": sid, "vod_name": atitle,
+                    "vod_pic": _text(alb.get("cover")) or _text(vd.get("cover")),
+                    "vod_remarks": "合集·全%d集" % acnt,
+                    "vod_content": re.sub(r"<[^>]+>", "", _text(alb.get("intro"))).strip() or aauthor,
+                })
+                continue
         cnt = detail.get("episode_cnt") or vd.get("episode_cnt") or inner.get("episode_cnt") or 0
         try:
             cnt = int(cnt)
@@ -8912,6 +9102,127 @@ _APP_DETAIL_HOSTS = (
     "https://api5-normal-sinfonlineb.fqnovel.com",
     "https://api5-normal-sinfonlinea.fqnovel.com",
 )
+
+def _album_series_detail(sid):
+    """创作者合集(1003)：POST /novel/player/album_detail/v1/ 展开所有子剧(1001)。
+
+    对齐 hongguo-android 0.9.4 CreatorAlbum：合集条目自身没有视频，每一集其实是
+    一出独立 1 集的 1001 短剧，可播 vid = 子剧 series_id（album 列表里 vid 为空）。
+    """
+    sid = _text(sid)
+    if not sid.isdigit():
+        return {}
+    try:
+        dev = _v51_dev()
+    except Exception:
+        dev = {}
+    devices = {
+        "device_id": _text(dev.get("did")), "iid": _text(dev.get("iid")),
+        "install_id": _text(dev.get("iid")),
+        "device_brand": "Redmi", "device_model": "25053RT47C",
+        "device_type": "25053RT47C", "device_manufacturer": "Xiaomi",
+        "os_version": "16", "version_name": "7.1.3.32", "ua": APP_UA,
+    }
+    if not (devices["device_id"].isdigit() and devices["install_id"].isdigit()):
+        return {}
+    params = {
+        "iid": devices["install_id"], "device_id": devices["device_id"], "ac": "wifi",
+        "channel": "update_64", "aid": "8662", "app_name": "novelread",
+        "version_code": "71332", "version_name": "7.1.3.32", "device_platform": "android",
+        "os": "android", "ssmix": "a", "device_type": "25053RT47C", "device_brand": "Redmi",
+        "language": "zh", "os_api": "36", "os_version": "16", "manifest_version_code": "71332",
+        "resolution": "1280*2772", "dpi": "520", "update_version_code": "71332",
+        "host_abi": "arm64-v8a", "dragon_device_type": "phone", "pv_player": "71332",
+        "compliance_status": "0", "need_personal_recommend": "1", "player_so_load": "1",
+        "is_android_pad_screen": "0",
+    }
+    headers = {
+        "User-Agent": APP_UA, "Accept": "application/json; charset=utf-8,application/x-protobuf",
+        "x-xs-from-web": "0", "x-ss-req-ticket": str(int(time.time() * 1000)),
+        "x-tt-request-tag": "t=0;n=0", "sdk-version": "2",
+        "passport-sdk-version": "50561", "x-vc-bdturing-sdk-version": "3.7.2.cn",
+        "Content-Type": "application/json; charset=UTF-8",
+    }
+    body = {"album_id": sid, "series_ids": [], "need_video_detail_info": True,
+            "biz_param": {"video_platform": 3}}
+    data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    j = {}
+    for host in _APP_DETAIL_HOSTS:
+        try:
+            sh, su = _core_sixgod(host + "/novel/player/album_detail/v1/", params, devices, body, headers)
+            sess = requests.Session()
+            sess.trust_env = False
+            r = sess.post(su, headers=sh, data=data, timeout=15)
+            if r.status_code == 200 and r.content:
+                cand = r.json()
+                if str(cand.get("code", -1)) == "0":
+                    j = cand
+                    break
+        except Exception:
+            continue
+    if not j:
+        return {}
+    root = j.get("data") or {}
+    album = root.get("album_data") or {}
+    if not isinstance(album, dict):
+        return {}
+    aid = _text(album.get("album_id_str")) or _text(album.get("album_id"))
+    if aid and aid != sid:
+        return {}
+    rows = album.get("video_detail_list") or []
+    eps = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("disable_play") or row.get("is_private"):
+            continue
+        try:
+            rct = int(row.get("content_type") or 0)
+        except (TypeError, ValueError):
+            rct = 0
+        if rct != 1001:
+            continue
+        child = _text(row.get("series_id_str")) or _text(row.get("series_id"))
+        if not child.isdigit() or child == sid or child in seen:
+            continue
+        vlist = row.get("video_list") or []
+        if not isinstance(vlist, list) or len(vlist) != 1 or not isinstance(vlist[0], dict):
+            continue
+        try:
+            idx = int(vlist[0].get("vid_index") or 0)
+        except (TypeError, ValueError):
+            idx = 0
+        if idx <= 0:
+            continue
+        v = _text(vlist[0].get("vid"))
+        if v and v != child:
+            continue
+        seen.add(child)
+        eps.append((idx, child))
+    eps.sort(key=lambda t: t[0])
+    vids = [c for _, c in eps]
+    if not vids:
+        return {}
+    author = ""
+    try:
+        base = ((album.get("ugc_user_info") or {}).get("base_info") or {})
+        author = _text(base.get("user_name"))
+    except Exception:
+        author = ""
+    return {
+        "series_id": sid,
+        "series_name": _text(album.get("title")),
+        "series_cover": _text(album.get("cover")),
+        "series_intro": _text(album.get("intro")),
+        "episode_right_text": "合集·全%d集" % len(vids),
+        "episode_cnt": len(vids),
+        "celebrities": [{"nickname": author}] if author else [],
+        "vid_list": vids,
+        "season_info": {},
+        "album": True,
+    }
+
 
 def _app_series_detail(sid, config=None):
     """App 签名直连取剧集详情，返回与 _hg_sd 同结构的 sd dict；失败返回 {}。"""
@@ -8987,6 +9298,9 @@ def _app_series_detail(sid, config=None):
     vd = ((j.get("data") or {}).get(sid) or {}).get("video_data") or {}
     if not vd:
         return {}
+    # 创作者合集(1003)：multi_video_detail 的 video_list 恒为空，要走 album_detail 展开子剧
+    if str(vd.get("content_type") or "").strip() == "1003":
+        return _album_series_detail(sid) or {}
     eps = []
     for e in (vd.get("video_list") or []):
         if not isinstance(e, dict) or e.get("vid") is None:
