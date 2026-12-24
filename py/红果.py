@@ -382,6 +382,1007 @@ def _v51_album(vid):
     return None
 
 
+# ===== 官方 App 动态策略 + 多节点竞速（对齐 hongguo-drama 10.2.9）=====
+# 10.2.9 起取流由「Ed25519 签名的取源策略包」驱动：入口开关/顺序/地址/字段/
+# 签名族(v5|player|none)/field21 可远程热更新；多节点竞速每轮实时读取生效策略，
+# 在 3 个候选(路线×边缘节点)间错峰抢答，首个有效 video_model 胜出。
+_P1029_EDGE_HOSTS = (
+    "api5-normal-sinfonlineb.fqnovel.com",
+    "api5-normal-sinfonlinea.fqnovel.com",
+    "api5-normal-sinfonlinec.fqnovel.com",
+    "api5-normal-hl.fqnovel.com",
+    "api5-normal-lf.fqnovel.com",
+    "api5-normal-lq.fqnovel.com",
+    "api5-normal.fqnovel.com",
+    "api3-normal-hl.fqnovel.com",
+    "api3-normal-lq.fqnovel.com",
+    "api3-normal-lf.fqnovel.com",
+    "api3-normal-sinfonlinea.fqnovel.com",
+    "api3-normal.fqnovel.com",
+    "api-hl.fqnovel.com",
+)
+_P1029_PRELOAD_HOSTS = (
+    "reading.snssdk.com",
+    "api5-normal-sinfonlineb.fqnovel.com",
+    "api5-normal-hl.fqnovel.com",
+    "api5-normal-lf.fqnovel.com",
+    "api5-normal-lq.fqnovel.com",
+)
+_P1029_ROUTE_IDS = ("video_tab", "preload_current", "player_b", "player_a", "model_0", "model_1", "legacy")
+_P1029_AUTH_MODES = ("v5", "player", "none")
+_P1029_SAFE_SUFFIXES = ("fqnovel.com", "snssdk.com")
+_P1029_PROTECTED_QUERY = ("iid", "cdid", "device_id", "ts", "_rticket")
+_P1029_ROUTE_DEFAULTS = (
+    {"id": "video_tab", "order": 5, "auth": "player"},
+    {"id": "preload_current", "order": 10, "auth": "v5"},
+    {"id": "player_b", "order": 30, "auth": "v5"},
+    {"id": "player_a", "order": 40, "auth": "v5"},
+    {"id": "model_0", "order": 50, "auth": "v5"},
+    {"id": "model_1", "order": 60, "auth": "v5"},
+    {"id": "legacy", "order": 70, "auth": "player"},
+)
+_P1029_DEFAULT_URLS = {
+    "video_tab": "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/",
+    "preload_current": "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1",
+    "player_b": "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1",
+    "player_a": "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1",
+    "model_0": "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/",
+    "model_1": "https://api5-normal-sinfonlinec.fqnovel.com/novel/player/video_model/v1/",
+    "legacy": "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/",
+}
+_P1029_PACK_KEYS = {
+    "primary-2026-11": "MCowBQYDK2VwAyEAjuRI96E/T54X9FP806UEfoS1cwnWPsvPAnePBFSWA6M=",
+    "standby-2026-11": "MCowBQYDK2VwAyEA+WpDTdstYLrCl9EdDwtSV1PrwojElbPnOZk1LoXwnEU=",
+}
+_P1029_PACK_MIRRORS = (
+    "https://raw.githubusercontent.com/jackotom/hongguo-drama/main/source-packs/hongguo-playback.pack.json",
+    "https://cdn.jsdelivr.net/gh/jackotom/hongguo-drama@main/source-packs/hongguo-playback.pack.json",
+    "https://fastly.jsdelivr.net/gh/jackotom/hongguo-drama@main/source-packs/hongguo-playback.pack.json",
+)
+_P1029_BUILTIN_PACK = {"format": 2, "keyId": "primary-2026-11", "payload": "eyJmb3JtYXQiOjIsImlkIjoiaG9uZ2d1by1wbGF5YmFjayIsImlzc3VlZEF0IjoiMjAyNi0xMS0yNVQwMjozMDowMC4wMDBaIiwia2V5SWQiOiJwcmltYXJ5LTIwMjYtMTEiLCJwb2xpY3kiOnsicm91dGVzIjpbeyJhdXRoIjoidjUiLCJib2R5Ijp7ImJpel9wYXJhbS5kZXZpY2VfbGV2ZWwiOjIsImJpel9wYXJhbS52aWRlb19wbGF0Zm9ybSI6MTAyNH0sImVuYWJsZWQiOnRydWUsImlkIjoicHJlbG9hZF9jdXJyZW50Iiwib3JkZXIiOjEwLCJ1cmwiOiJodHRwczovL3JlYWRpbmcuc25zc2RrLmNvbS9ub3ZlbC9wbGF5ZXIvbXVsdGlfdmlkZW9fbW9kZWwvcHJlbG9hZC92MSIsInZhbHVlcyI6eyJtYW5pZmVzdF92ZXJzaW9uX2NvZGUiOiI3NDUzMiIsInVwZGF0ZV92ZXJzaW9uX2NvZGUiOiI3NDUzMiIsInZlcnNpb25fY29kZSI6Ijc0NTMyIiwidmVyc2lvbl9uYW1lIjoiNy40LjUuMzIifX0seyJhdXRoIjoidjUiLCJlbmFibGVkIjp0cnVlLCJpZCI6InZpZGVvX3RhYiIsIm9yZGVyIjoyMCwidXJsIjoiaHR0cHM6Ly9hcGk1LW5vcm1hbC1zaW5mb25saW5lYi5mcW5vdmVsLmNvbS9yZWFkaW5nL2Jvb2thcGkvdmlkZW9fdGFiL211bHRpX3ZpZGVvX21vZGVsL3YxLyIsInZhbHVlcyI6eyJ1cGRhdGVfdmVyc2lvbl9jb2RlIjoiNzQzMzIiLCJ2ZXJzaW9uX2NvZGUiOiI3NDMzMiIsInZlcnNpb25fbmFtZSI6IjcuNC4zLjMyIn19LHsiYXV0aCI6InY1IiwiZW5hYmxlZCI6dHJ1ZSwiaWQiOiJwbGF5ZXJfYiIsIm9yZGVyIjozMCwidXJsIjoiaHR0cHM6Ly9hcGk1LW5vcm1hbC1zaW5mb25saW5lYi5mcW5vdmVsLmNvbS9ub3ZlbC9wbGF5ZXIvbXVsdGlfdmlkZW9fbW9kZWwvcGxheWVyL3YxIiwidmFsdWVzIjp7InVwZGF0ZV92ZXJzaW9uX2NvZGUiOiI3NDMzMiIsInZlcnNpb25fY29kZSI6Ijc0MzMyIiwidmVyc2lvbl9uYW1lIjoiNy40LjMuMzIifX0seyJhdXRoIjoidjUiLCJlbmFibGVkIjp0cnVlLCJpZCI6InBsYXllcl9hIiwib3JkZXIiOjQwLCJ1cmwiOiJodHRwczovL2FwaTUtbm9ybWFsLXNpbmZvbmxpbmVhLmZxbm92ZWwuY29tL25vdmVsL3BsYXllci9tdWx0aV92aWRlb19tb2RlbC9wbGF5ZXIvdjEifSx7ImF1dGgiOiJ2NSIsImVuYWJsZWQiOnRydWUsImlkIjoibW9kZWxfMCIsIm9yZGVyIjo1MCwidXJsIjoiaHR0cHM6Ly9hcGk1LW5vcm1hbC1zaW5mb25saW5lYS5mcW5vdmVsLmNvbS9ub3ZlbC9wbGF5ZXIvdmlkZW9fbW9kZWwvdjEvIn0seyJhdXRoIjoidjUiLCJlbmFibGVkIjp0cnVlLCJpZCI6Im1vZGVsXzEiLCJvcmRlciI6NjAsInVybCI6Imh0dHBzOi8vYXBpNS1ub3JtYWwtc2luZm9ubGluZWMuZnFub3ZlbC5jb20vbm92ZWwvcGxheWVyL3ZpZGVvX21vZGVsL3YxLyJ9LHsiYXV0aCI6InBsYXllciIsImVuYWJsZWQiOnRydWUsImlkIjoibGVnYWN5Iiwib3JkZXIiOjcwLCJ1cmwiOiJodHRwczovL2FwaTUtbm9ybWFsLXNpbmZvbmxpbmViLmZxbm92ZWwuY29tL25vdmVsL3BsYXllci9tdWx0aV92aWRlb19tb2RlbC92MS8ifV19LCJyZXZpc2lvbiI6MX0=", "signature": "ELFXMMMVOGIgZbBg8WQn4q9mpPTW3o8yL9rSdicnIvfdBBZdVFNUwREoTivGA1IBjk1u7XzN4U2N8fDcANR0DA=="}
+_P1029_CHECK_GAP = 6 * 3600.0
+_P1029_PACK_MAX = 256 * 1024
+_P1029_STATE = {"ready": False, "policy": {"revision": 0, "routes": []}, "source": "none",
+                "last_check": 0.0, "suppress": 0, "mtime": 0.0}
+_P1029_LOCK = threading.RLock()
+_P1029_RACE = {"revision": -1, "route_cooldown": {}, "cache": {}, "winner": "", "winner_hits": 0,
+               "hosts": {}, "last_host": ""}
+_P1029_REFRESHING = [False]
+
+
+def _p1029_log(line):
+    for _fn in ("_hgv5_log", "_play_log"):
+        _f = globals().get(_fn)
+        if callable(_f):
+            try:
+                _f(line)
+                return
+            except Exception:
+                pass
+
+
+def _p1029_base_dir():
+    try:
+        return os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        return os.getcwd()
+
+
+def _p1029_cache_path():
+    return os.path.join(_p1029_base_dir(), "hongguo_source_pack.json")
+
+
+def _p1029_parse_iso(text):
+    try:
+        import datetime
+        s = str(text or "").strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def _p1029_ed25519_verify(pub_b64, msg, sig):
+    """纯 Python Ed25519 验签（RFC 8032），不依赖 cryptography/nacl。"""
+    try:
+        raw_pub = base64.b64decode(pub_b64)
+        if len(raw_pub) < 32 or len(sig) != 64:
+            return False
+        pub = raw_pub[-32:]
+        p = 2 ** 255 - 19
+        order = 2 ** 252 + 27742317777372353535851937790883648493
+        d_const = (-121665 * pow(121666, p - 2, p)) % p
+
+        def _add(P, Q):
+            X1, Y1, Z1, T1 = P
+            X2, Y2, Z2, T2 = Q
+            a = ((Y1 - X1) * (Y2 - X2)) % p
+            b = ((Y1 + X1) * (Y2 + X2)) % p
+            c = (2 * T1 * T2 * d_const) % p
+            dd = (2 * Z1 * Z2) % p
+            e = (b - a) % p
+            f = (dd - c) % p
+            g = (dd + c) % p
+            h = (b + a) % p
+            return ((e * f) % p, (g * h) % p, (f * g) % p, (e * h) % p)
+
+        def _mul(P, n):
+            Q = (0, 1, 1, 0)
+            while n > 0:
+                if n & 1:
+                    Q = _add(Q, P)
+                P = _add(P, P)
+                n >>= 1
+            return Q
+
+        def _decode(s):
+            if len(s) != 32:
+                return None
+            y = int.from_bytes(s, "little") & ((1 << 255) - 1)
+            if y >= p:
+                return None
+            sign = s[31] >> 7
+            y2 = (y * y) % p
+            u = (y2 - 1) % p
+            v = (d_const * y2 + 1) % p
+            x = (u * pow(v, 3, p) * pow((u * pow(v, 7, p)) % p, (p - 5) // 8, p)) % p
+            if (v * x * x - u) % p != 0:
+                x = (x * pow(2, (p - 1) // 4, p)) % p
+            if (v * x * x - u) % p != 0:
+                return None
+            if x == 0 and sign:
+                return None
+            if (x & 1) != sign:
+                x = p - x
+            return (x, y, 1, (x * y) % p)
+
+        R = _decode(sig[:32])
+        A = _decode(pub)
+        if R is None or A is None:
+            return False
+        S = int.from_bytes(sig[32:], "little")
+        if S >= order:
+            return False
+        h = int.from_bytes(hashlib.sha512(sig[:32] + pub + msg).digest(), "little") % order
+        B = _decode(bytes.fromhex("5866666666666666666666666666666666666666666666666666666666666666"))
+        if B is None:
+            return False
+        lhs = _mul(B, S)
+        rhs = _add(R, _mul(A, h))
+        return ((lhs[0] * rhs[2] - rhs[0] * lhs[2]) % p == 0
+                and (lhs[1] * rhs[2] - rhs[1] * lhs[2]) % p == 0)
+    except Exception:
+        return False
+
+
+def _p1029_canonical(obj):
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _p1029_safe_url(value):
+    u = urlparse(str(value or ""))
+    if u.scheme != "https" or u.username or u.password or u.query or u.fragment:
+        raise ValueError("动态取源地址不合法")
+    try:
+        port = u.port
+    except Exception:
+        port = 1
+    if port not in (None, 443):
+        raise ValueError("动态取源地址端口不合法")
+    host = (u.hostname or "").lower()
+    if not any(host == s or host.endswith("." + s) for s in _P1029_SAFE_SUFFIXES):
+        raise ValueError("动态取源地址不是受支持的红果官方 HTTPS 域名")
+    return "https://" + host + (u.path or "/")
+
+
+def _p1029_safe_map(value, label, is_query):
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or isinstance(value, (list, tuple)):
+        raise ValueError("%s必须为对象" % label)
+    if len(value) > 40:
+        raise ValueError("%s字段过多" % label)
+    out = {}
+    for key, raw in value.items():
+        if not isinstance(key, str) or not re.match(r"^[A-Za-z0-9_.-]{1,80}$", key):
+            raise ValueError("%s字段名无效" % label)
+        if any(part in ("__proto__", "prototype", "constructor") for part in key.split(".")):
+            raise ValueError("%s字段名无效" % label)
+        if is_query and key in _P1029_PROTECTED_QUERY:
+            raise ValueError("不允许动态覆盖身份或时间字段 %s" % key)
+        if not isinstance(raw, (str, int, float, bool)):
+            raise ValueError("%s字段值类型无效" % label)
+        if isinstance(raw, str):
+            if len(raw) > 256 or ("\r" in raw) or ("\n" in raw) or ("\x00" in raw):
+                raise ValueError("%s字段值无效" % label)
+        if is_query:
+            if isinstance(raw, bool):
+                out[key] = "true" if raw else "false"
+            elif isinstance(raw, float) and raw.is_integer():
+                out[key] = str(int(raw))
+            else:
+                out[key] = str(raw)
+        else:
+            out[key] = raw
+    return out
+
+
+def _p1029_normalize_policy(data):
+    if not isinstance(data, dict):
+        raise ValueError("动态取源策略格式无效")
+    rev = data.get("revision")
+    if isinstance(rev, bool):
+        raise ValueError("动态取源策略版本无效")
+    try:
+        rev = int(rev)
+    except Exception:
+        raise ValueError("动态取源策略版本无效")
+    if rev < 1 or rev > 1000000000:
+        raise ValueError("动态取源策略版本无效")
+    routes = data.get("routes")
+    if routes is None:
+        routes = []
+    if not isinstance(routes, (list, tuple)) or len(routes) > len(_P1029_ROUTE_IDS):
+        raise ValueError("动态取源入口数量过多")
+    seen = set()
+    normalized = []
+    for route in routes:
+        if not isinstance(route, dict) or route.get("id") not in _P1029_ROUTE_IDS:
+            raise ValueError("动态取源入口不支持")
+        rid = route.get("id")
+        if rid in seen:
+            raise ValueError("动态取源入口重复")
+        seen.add(rid)
+        order = route.get("order", 100)
+        if isinstance(order, bool):
+            raise ValueError("动态取源入口顺序无效")
+        try:
+            order = int(order)
+        except Exception:
+            raise ValueError("动态取源入口顺序无效")
+        if order < 0 or order > 1000:
+            raise ValueError("动态取源入口顺序无效")
+        auth = str(route.get("auth") or "v5")
+        if auth not in _P1029_AUTH_MODES:
+            raise ValueError("动态取源签名方式不支持")
+        item = {"id": rid, "enabled": route.get("enabled", True) is not False,
+                "order": order, "auth": auth}
+        if route.get("url"):
+            item["url"] = _p1029_safe_url(route.get("url"))
+        if route.get("values") is not None:
+            item["values"] = _p1029_safe_map(route.get("values"), "查询字段", True)
+        if route.get("body") is not None:
+            item["body"] = _p1029_safe_map(route.get("body"), "请求正文字段", False)
+        if route.get("headers") is not None:
+            raw_headers = _p1029_safe_map(route.get("headers"), "请求头", False)
+            headers = {}
+            for key, val in raw_headers.items():
+                low = key.lower()
+                if low not in ("user-agent", "accept"):
+                    raise ValueError("不允许动态修改请求头 %s" % key)
+                headers[low] = str(val)
+            item["headers"] = headers
+        if route.get("field21") is not None:
+            try:
+                f21 = int(route.get("field21"))
+            except Exception:
+                f21 = 0
+            item["field21"] = max(0, min(1000000, f21))
+        normalized.append(item)
+    return {"revision": rev, "routes": normalized}
+
+
+def _p1029_validate_pack(envelope):
+    if not isinstance(envelope, dict) or envelope.get("format") != 2:
+        raise ValueError("取源更新包格式无效")
+    key_id = envelope.get("keyId")
+    if not isinstance(key_id, str) or key_id not in _P1029_PACK_KEYS:
+        raise ValueError("取源更新包使用了未知签名密钥")
+    payload_b64 = envelope.get("payload")
+    sig_b64 = envelope.get("signature")
+    if not isinstance(payload_b64, str) or not isinstance(sig_b64, str) or not payload_b64 or not sig_b64:
+        raise ValueError("取源更新包缺少签名")
+    if len(payload_b64) > _P1029_PACK_MAX * 2 or len(sig_b64) > 256:
+        raise ValueError("取源更新包过大")
+    raw = base64.b64decode(payload_b64)
+    if not raw or len(raw) > _P1029_PACK_MAX:
+        raise ValueError("取源更新包过大")
+    sig = base64.b64decode(sig_b64)
+    if not _p1029_ed25519_verify(_P1029_PACK_KEYS[key_id], raw, sig):
+        raise ValueError("取源更新包签名校验失败")
+    try:
+        text = raw.decode("utf-8")
+        payload = json.loads(text)
+    except Exception:
+        raise ValueError("取源更新包内容不是有效 JSON")
+    if _p1029_canonical(payload) != text:
+        raise ValueError("取源更新包不是规范 JSON")
+    if payload.get("keyId") != key_id:
+        raise ValueError("取源更新包签名密钥标识不一致")
+    if payload.get("format") != 2 or payload.get("id") != "hongguo-playback":
+        raise ValueError("取源更新包类型无效")
+    revision = payload.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1 or revision > 1000000000:
+        raise ValueError("取源更新包版本无效")
+    issued = _p1029_parse_iso(payload.get("issuedAt"))
+    if issued is None:
+        raise ValueError("取源更新包发布时间无效")
+    expires = None
+    if payload.get("expiresAt") is not None:
+        expires = _p1029_parse_iso(payload.get("expiresAt"))
+        if expires is None or expires <= time.time():
+            raise ValueError("取源更新包已过期")
+    policy = _p1029_normalize_policy({"revision": revision,
+                                      "routes": (payload.get("policy") or {}).get("routes")})
+    return {"revision": revision, "policy": policy, "keyId": key_id}
+
+
+def _p1029_write_cache(envelope):
+    try:
+        path = _p1029_cache_path()
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"activeEnvelope": envelope, "lastCheckAt": _P1029_STATE.get("last_check", 0) * 1000,
+                       "suppressAutoThroughRevision": _P1029_STATE.get("suppress", 0)}, f)
+        os.replace(tmp, path)
+        try:
+            _P1029_STATE["mtime"] = os.path.getmtime(path)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def _p1029_refresh_worker():
+    try:
+        sess = requests.Session()
+        sess.trust_env = False
+        sess.verify = False
+        current_rev = _P1029_STATE["policy"]["revision"]
+        for url in _P1029_PACK_MIRRORS:
+            try:
+                r = sess.get(url, headers={"Accept": "application/json", "Accept-Encoding": "identity",
+                                           "User-Agent": "hongguo-drama-source-pack/2"},
+                             timeout=4)
+                if r.status_code != 200 or not r.content or len(r.content) > _P1029_PACK_MAX:
+                    continue
+                env = json.loads(r.content.decode("utf-8"))
+                parsed = _p1029_validate_pack(env)
+                with _P1029_LOCK:
+                    if parsed["revision"] > current_rev and parsed["revision"] > _P1029_STATE["suppress"]:
+                        _P1029_STATE["policy"] = parsed["policy"]
+                        _P1029_STATE["source"] = "remote"
+                        _P1029_STATE["last_check"] = time.time()
+                        _p1029_write_cache(env)
+                        _p1029_log("source-pack updated rev=%d (remote)" % parsed["revision"])
+                    else:
+                        _P1029_STATE["last_check"] = time.time()
+                return
+            except Exception:
+                continue
+        with _P1029_LOCK:
+            _P1029_STATE["last_check"] = time.time()
+    finally:
+        _P1029_REFRESHING[0] = False
+
+
+def _p1029_maybe_refresh():
+    if _P1029_REFRESHING[0]:
+        return
+    if time.time() - float(_P1029_STATE.get("last_check") or 0) < _P1029_CHECK_GAP:
+        return
+    if os.environ.get("HG_SOURCE_PACK_OFFLINE"):
+        return
+    _P1029_REFRESHING[0] = True
+    try:
+        threading.Thread(target=_p1029_refresh_worker, daemon=True, name="hg-source-pack").start()
+    except Exception:
+        _P1029_REFRESHING[0] = False
+
+
+def _p1029_reload_cache():
+    """策略文件被外部更新（热更新）时实时重读；返回新策略或 None。"""
+    path = _p1029_cache_path()
+    try:
+        mtime = os.path.getmtime(path)
+    except Exception:
+        return None
+    if mtime == _P1029_STATE.get("mtime"):
+        return None
+    _P1029_STATE["mtime"] = mtime
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+        env = saved.get("activeEnvelope") if isinstance(saved, dict) else None
+        if not env:
+            return None
+        parsed = _p1029_validate_pack(env)
+        if parsed["revision"] > _P1029_STATE["policy"]["revision"] and parsed["revision"] > _P1029_STATE["suppress"]:
+            return parsed
+    except Exception:
+        return None
+    return None
+
+
+def _p1029_ensure_policy():
+    with _P1029_LOCK:
+        if not _P1029_STATE.get("ready"):
+            builtin = None
+            cached = None
+            try:
+                builtin = _p1029_validate_pack(_P1029_BUILTIN_PACK)
+            except Exception as exc:
+                _p1029_log("source-pack builtin invalid: %s" % str(exc)[:60])
+            path = _p1029_cache_path()
+            try:
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as f:
+                        saved = json.load(f)
+                    if isinstance(saved, dict):
+                        _P1029_STATE["last_check"] = float(saved.get("lastCheckAt") or 0) / 1000.0
+                        _P1029_STATE["suppress"] = int(saved.get("suppressAutoThroughRevision") or 0)
+                        if saved.get("activeEnvelope"):
+                            cached = _p1029_validate_pack(saved["activeEnvelope"])
+                    try:
+                        _P1029_STATE["mtime"] = os.path.getmtime(path)
+                    except Exception:
+                        pass
+            except Exception:
+                cached = None
+            active = builtin
+            if cached and (not builtin or cached["revision"] > builtin["revision"]):
+                active = cached
+            if active:
+                _P1029_STATE["policy"] = active["policy"]
+                _P1029_STATE["source"] = "embedded" if active is builtin else "saved"
+            elif builtin is None and _p1029_raw_builtin_policy():
+                _P1029_STATE["policy"] = _p1029_raw_builtin_policy()
+            _P1029_STATE["ready"] = True
+            _p1029_maybe_refresh()
+            return _P1029_STATE["policy"]
+        # 已在运行：检查本地策略文件是否被热替换
+        newp = _p1029_reload_cache()
+        if newp:
+            _P1029_STATE["policy"] = newp["policy"]
+            _P1029_STATE["source"] = "hot"
+            _p1029_log("source-pack hot reload rev=%d" % newp["revision"])
+        _p1029_maybe_refresh()
+        return _P1029_STATE["policy"]
+
+
+def _p1029_raw_builtin_policy():
+    """极端兜底：内置包验签库异常时，退化为内置包明文策略（仍不信任任何外部输入）。"""
+    try:
+        raw = base64.b64decode(_P1029_BUILTIN_PACK.get("payload") or "")
+        obj = json.loads(raw.decode("utf-8"))
+        return _p1029_normalize_policy({"revision": obj.get("revision"),
+                                        "routes": (obj.get("policy") or {}).get("routes")})
+    except Exception:
+        return None
+
+
+def _p1029_effective_routes():
+    """按实时生效策略合并默认入口：enabled/order/url/values/body/headers/field21。"""
+    pol = _p1029_ensure_policy()
+    overrides = {r["id"]: r for r in (pol.get("routes") or [])}
+    merged = []
+    for default in _P1029_ROUTE_DEFAULTS:
+        rid = default["id"]
+        item = dict(default)
+        ov = overrides.get(rid)
+        if ov is not None:
+            if ov.get("enabled") is False:
+                continue
+            for key in ("order", "auth", "url", "values", "body", "headers", "field21"):
+                if key in ov:
+                    item[key] = ov[key]
+        merged.append(item)
+    merged.sort(key=lambda r: int(r.get("order", 100)))
+    seen = set()
+    out = []
+    for item in merged:
+        if item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        out.append(item)
+    return out, int(pol.get("revision") or 0)
+
+
+def _p1029_sync_revision(revision):
+    with _P1029_LOCK:
+        if _P1029_RACE.get("revision") == revision:
+            return
+        _P1029_RACE["revision"] = revision
+        _P1029_RACE["route_cooldown"] = {}
+        _P1029_RACE["cache"] = {}
+        _P1029_RACE["winner"] = ""
+        _P1029_RACE["winner_hits"] = 0
+
+
+def _p1029_host_order(kind):
+    pool = list(_P1029_PRELOAD_HOSTS if kind in ("preload_current", "preload") else _P1029_EDGE_HOSTS)
+    stats = _P1029_RACE["hosts"]
+    now = time.time()
+    healthy = []
+    cooling = []
+    for host in pool:
+        st = stats.get(host) or {"ok": 0, "fails": 0, "consec": 0, "ewma": 0.0, "cool": 0.0}
+        if st["cool"] > now:
+            cooling.append((host, st))
+        else:
+            healthy.append((host, st))
+    last = _P1029_RACE.get("last_host") or ""
+    healthy.sort(key=lambda it: (0 if it[0] == last else 1,
+                                 it[1]["ewma"] if it[1]["ewma"] else 1e18,
+                                 pool.index(it[0])))
+    cooling.sort(key=lambda it: it[1]["cool"])
+    return [h for h, _ in healthy] + [h for h, _ in cooling]
+
+
+def _p1029_plan(routes, prefer_batch=False):
+    kinds = [r["id"] for r in routes]
+    route_by_id = {r["id"]: r for r in routes}
+    now = time.time()
+    cooldown = _P1029_RACE["route_cooldown"]
+    winner = _P1029_RACE.get("winner") or ""
+    base = ([winner] + [k for k in kinds if k != winner]) if winner in kinds else list(kinds)
+    healthy = [k for k in base if cooldown.get(k, 0.0) <= now]
+    cooling = [k for k in base if cooldown.get(k, 0.0) > now]
+    plan = []
+    used_pairs = set()
+    used_hosts = set()
+
+    def _push(kind):
+        route = route_by_id.get(kind) or {}
+        policy_host = ""
+        if route.get("url"):
+            try:
+                policy_host = (urlparse(route["url"]).hostname or "").lower()
+            except Exception:
+                policy_host = ""
+        base_hosts = _p1029_host_order(kind)
+        hosts = ([policy_host] + [h for h in base_hosts if h != policy_host]) if policy_host else base_hosts
+        chosen = None
+        for h in hosts:
+            if h not in used_hosts and ("%s:%s" % (kind, h)) not in used_pairs:
+                chosen = h
+                break
+        if not chosen:
+            for h in hosts:
+                if ("%s:%s" % (kind, h)) not in used_pairs:
+                    chosen = h
+                    break
+        if not chosen:
+            chosen = hosts[0] if hosts else None
+        if not chosen or ("%s:%s" % (kind, chosen)) in used_pairs:
+            return False
+        used_hosts.add(chosen)
+        used_pairs.add("%s:%s" % (kind, chosen))
+        plan.append((kind, chosen))
+        return True
+
+    for kind in healthy:
+        if len(plan) >= 3:
+            break
+        _push(kind)
+    if healthy:
+        guard = 0
+        while len(plan) < 3 and guard < 6:
+            kind = healthy[guard % len(healthy)]
+            guard += 1
+            if not _push(kind):
+                break
+    for kind in cooling:
+        if len(plan) >= 3:
+            break
+        _push(kind)
+    return plan
+
+
+def _p1029_apply_body(base, extra):
+    out = json.loads(json.dumps(base))
+    for path, val in (extra or {}).items():
+        parts = str(path).split(".")
+        tgt = out
+        for part in parts[:-1]:
+            if not isinstance(tgt.get(part), dict):
+                tgt[part] = {}
+            tgt = tgt[part]
+        tgt[parts[-1]] = val
+    return out
+
+
+def _p1029_encode_query(pairs):
+    def _enc(v):
+        return urllib.parse.quote(str(v if v is not None else ""), safe="-_.~*")
+    return "&".join("%s=%s" % (_enc(k), _enc(v)) for k, v in pairs)
+
+
+def _p1029_ua(ver):
+    return ("com.phoenix.read/%s (Linux; U; Android 16; zh_CN; 25053RT47C; "
+            "Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 "
+            "QuicVersion:c67e9834 2025-09-08)" % ver)
+
+
+def _p1029_player_ladon(ts, license_id, aid, rand4):
+    fn = globals().get("_dm_ladon_encrypt") or globals().get("_ladon_encrypt")
+    if not callable(fn):
+        raise RuntimeError("ladon signer missing")
+    return fn(ts, license_id, aid, rand4)
+
+
+def _p1029_player_argus(query, stub, ts, aid, license_id, device_id, rand_field):
+    fn = globals().get("_dm_argus_sign")
+    if callable(fn):
+        return fn(query, stub, ts, aid, license_id, device_id, "", rand_field)
+    fn = globals().get("_argus_sign")
+    if callable(fn):
+        return fn(query, stub, ts, aid, device_id, "", rand_field)
+    raise RuntimeError("argus signer missing")
+
+
+def _p1029_base_request(kind, dev, vid, ct, route):
+    """复刻 hongguo-drama 10.2.9 buildRaceRequest：返回 (values, body_dict或None, method, ua)。"""
+    did, iid, cdid = str(dev.get("did") or ""), str(dev.get("iid") or ""), str(dev.get("cdid") or "")
+    if kind == "preload_current":
+        values = {"aid": "8662", "app_name": "novelread", "version_code": "74532",
+                  "version_name": "7.4.5.32", "update_version_code": "74532",
+                  "manifest_version_code": "74532", "os": "android", "ssmix": "a",
+                  "channel": "update_64", "device_platform": "android",
+                  "device_type": "25053RT47C", "device_brand": "Redmi", "os_version": "16",
+                  "os_api": "36", "ac": "wifi", "language": "zh", "host_abi": "arm64-v8a",
+                  "iid": iid, "cdid": cdid, "device_id": did}
+        body = {"biz_param": {"detail_page_version": 0, "device_level": 2, "disable_digg_stat": False,
+                              "disable_video_relate_book": False, "need_all_video_definition": True,
+                              "need_mp4_align": False, "use_os_player": False,
+                              "use_server_dns": False, "video_platform": 1024},
+                "mixed_video_id_map": {ct: [vid]}, "dr_scene": "preload"}
+        return values, body, "POST", _p1029_ua("74532")
+    if kind == "video_tab":
+        values = {"aid": "8662", "app_name": "novelread", "version_code": "74332",
+                  "version_name": "7.4.3.32", "manifest_version_code": "74332",
+                  "channel": "vivo_8662_64",
+                  "device_platform": "android", "device_type": "PGT-AN10", "os_version": "12",
+                  "update_version_code": "74332", "iid": iid, "cdid": cdid, "device_id": did,
+                  "video_id": str(vid), "video_id_type": "0", "device_level": "1",
+                  "need_all_video_definition": "1", "need_mp4_align": "0", "use_os_player": "0",
+                  "video_platform": "1024", "source": "0", "from_video_id": ""}
+        return values, None, "GET", _p1029_ua("74332")
+    if kind in ("model_0", "model_1"):
+        values = {"aid": "8662", "app_name": "novelread", "version_code": "74332",
+                  "version_name": "7.4.3.32", "manifest_version_code": "74332",
+                  "channel": "vivo_8662_64",
+                  "device_platform": "android", "device_type": "PGT-AN10", "os_version": "12",
+                  "update_version_code": "74332", "iid": iid, "cdid": cdid, "device_id": did}
+        try:
+            ct_num = int(ct)
+        except Exception:
+            ct_num = 1004
+        body = {"biz_param": {"detail_page_version": 0, "device_level": 3, "disable_digg_stat": False,
+                              "from_video_id": "", "need_all_video_definition": True,
+                              "need_mp4_align": False, "source": 9, "use_os_player": False,
+                              "use_server_dns": False, "video_platform": 3},
+                "content_type": ct_num, "video_id": str(vid)}
+        return values, body, "POST", _p1029_ua("74332")
+    if kind == "legacy":
+        values = {"ac": "wifi", "channel": "update_64", "aid": "8662", "app_name": "novelread",
+                  "version_code": "74332", "version_name": "7.4.3.32", "device_platform": "android",
+                  "os": "android", "ssmix": "a", "device_type": "25053RT47C",
+                  "device_brand": "Redmi", "language": "zh", "os_api": "36", "os_version": "16",
+                  "manifest_version_code": "74332", "resolution": "1280*2772", "dpi": "520",
+                  "update_version_code": "74332", "host_abi": "arm64-v8a",
+                  "dragon_device_type": "phone", "pv_player": "74332", "compliance_status": "0",
+                  "need_personal_recommend": "1", "player_so_load": "1",
+                  "is_android_pad_screen": "0", "iid": iid, "cdid": cdid, "device_id": did}
+        body = {"biz_param": {"detail_page_version": 0, "device_level": 1, "disable_digg_stat": False,
+                              "disable_video_relate_book": False, "need_all_video_definition": True,
+                              "need_mp4_align": False, "use_os_player": False,
+                              "use_server_dns": False, "video_platform": 1024},
+                "mixed_video_id_map": {ct: [vid]}, "dr_scene": "player"}
+        return values, body, "POST", _p1029_ua("74332")
+    # player_b / player_a 及其它归一员
+    values = {"aid": "8662", "app_name": "novelread", "version_code": "74332",
+              "version_name": "7.4.3.32", "manifest_version_code": "74332",
+                  "channel": "vivo_8662_64",
+              "device_platform": "android", "device_type": "PGT-AN10", "os_version": "12",
+              "update_version_code": "74332", "iid": iid, "cdid": cdid, "device_id": did}
+    body = {"biz_param": {"detail_page_version": 0, "device_level": 1, "disable_digg_stat": False,
+                          "disable_video_relate_book": False, "need_all_video_definition": True,
+                          "need_mp4_align": False, "use_os_player": False,
+                          "use_server_dns": False, "video_platform": 1024},
+            "mixed_video_id_map": {ct: [vid]}, "dr_scene": "player"}
+    return values, body, "POST", _p1029_ua("74332")
+
+
+def _p1029_make_request(kind, host, dev, vid, ct, route, revision):
+    values, body, method, default_ua = _p1029_base_request(kind, dev, vid, ct, route)
+    overlay = route.get("values") or {}
+    for k, v in overlay.items():
+        values[str(k)] = str(v)
+    if body is not None:
+        body = _p1029_apply_body(body, route.get("body"))
+        try:
+            raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            body_bytes = gzip.compress(raw)
+        except Exception:
+            raise
+    else:
+        body_bytes = None
+    auth = str(route.get("auth") or "v5")
+    if kind == "video_tab" and int(revision or 0) <= 1 and auth == "v5":
+        auth = "player"
+    default_url = route.get("url") or _P1029_DEFAULT_URLS.get(kind)
+    if not default_url:
+        raise ValueError("no url for route %s" % kind)
+    u = urlparse(default_url)
+    base_url = "https://" + str(host) + (u.path or "/")
+    rh = route.get("headers") or {}
+    ua = str(rh.get("user-agent") or default_ua)
+    now_ms = int(time.time() * 1000)
+    if auth == "v5":
+        if "/?" in base_url or "?" in base_url:
+            base_url = base_url.split("?", 1)[0]
+        pairs = list(values.items())
+        pairs.append(("_rticket", str(now_ms)))
+        pnonce = str(dev.get("pNonce") or "")
+        pstart = int(dev.get("pStart") or now_ms)
+        field21 = route.get("field21") if "field21" in route else 369
+        url, signed_headers = _v5_sign_playback(base_url, pairs, body_bytes, now_ms,
+                                               pnonce, pstart, field21=int(field21))
+        headers = {"User-Agent": ua, "Accept": str(rh.get("accept") or "application/json")}
+        headers.update(signed_headers)
+        if body_bytes is not None:
+            headers["Content-Type"] = "application/json; charset=utf-8"
+            headers["Content-Encoding"] = "gzip"
+        return {"method": method, "url": url, "headers": headers, "body": body_bytes}
+    ts = now_ms // 1000
+    if auth == "player":
+        pairs = list(values.items()) + [("ts", str(ts)), ("_rticket", str(now_ms))]
+        query = _p1029_encode_query(pairs)
+        url = base_url + ("&" if "?" in base_url else "?") + query
+        stub = hashlib.md5(body_bytes).hexdigest() if body_bytes else ""
+        hdrs = _p1029_player_sign(query, body_bytes, stub, ts, now_ms, str(dev.get("did") or ""))
+        headers = {"User-Agent": ua,
+                   "Accept": str(rh.get("accept") or "application/json; charset=utf-8,application/x-protobuf"),
+                   "x-ss-req-ticket": hdrs["x-ss-req-ticket"], "sdk-version": "2",
+                   "x-xs-from-web": "0", "passport-sdk-version": "5051452", "x-ss-dp": "8662",
+                   "x-khronos": hdrs["x-khronos"], "x-ladon": hdrs["x-ladon"], "x-argus": hdrs["x-argus"]}
+        if stub:
+            headers["x-ss-stub"] = hdrs.get("x-ss-stub") or stub
+        if body_bytes is not None:
+            headers["Content-Type"] = "application/json; charset=UTF-8"
+            headers["Content-Encoding"] = "gzip"
+        return {"method": method, "url": url, "headers": headers, "body": body_bytes}
+    pairs = list(values.items()) + [("ts", str(ts)), ("_rticket", str(now_ms))]
+    query = _p1029_encode_query(pairs)
+    url = base_url + ("&" if "?" in base_url else "?") + query
+    headers = {"User-Agent": ua, "Accept": str(rh.get("accept") or "application/json")}
+    if body_bytes is not None:
+        headers["Content-Type"] = "application/json; charset=UTF-8"
+        headers["Content-Encoding"] = "gzip"
+    return {"method": method, "url": url, "headers": headers, "body": body_bytes}
+
+
+def _p1029_player_sign(query, body_bytes, stub, ts, now_ms, device_id):
+    """等价 hongguo-drama 10.2.9 playback-signature.js signPlayer。"""
+    headers = {
+        "x-ss-req-ticket": str(ts * 1000),
+        "x-khronos": str(ts),
+        "x-ladon": _p1029_player_ladon(ts, 1611921764, 8662,
+                                       bytes(random.getrandbits(8) for _ in range(4))),
+        "x-argus": _p1029_player_argus(query, stub, ts, 8662, 1611921764, device_id,
+                                       random.randint(1, 0x7FFFFFFF)),
+    }
+    if stub:
+        headers["x-ss-stub"] = stub
+    return headers
+
+
+class _P1029Error(Exception):
+    def __init__(self, code, status=0, business_code=0):
+        Exception.__init__(self, code)
+        self.code = code
+        self.status = status
+        self.business_code = business_code
+
+
+def _p1029_extract(entries, vid):
+    """从 data[ct]/data.video_model_data/data 里取本 vid 的 video_model，并收集同批兄弟。"""
+    model = None
+    siblings = {}
+    row = entries.get(vid) if isinstance(entries, dict) else None
+    if isinstance(row, dict):
+        raw = row.get("video_model")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except Exception:
+                raw = None
+        if isinstance(raw, dict) and isinstance(raw.get("video_list"), (list, tuple, dict)) and raw.get("video_list"):
+            model = raw
+    for k, v in (entries.items() if isinstance(entries, dict) else ()):
+        if str(k) == str(vid) or not isinstance(v, dict) or not str(k).isdigit():
+            continue
+        sv = v.get("video_model")
+        if isinstance(sv, str):
+            try:
+                sv = json.loads(sv)
+            except Exception:
+                sv = None
+        if isinstance(sv, dict) and isinstance(sv.get("video_list"), (list, tuple, dict)) and sv.get("video_list"):
+            siblings[str(k)] = sv
+    return model, siblings
+
+
+def _p1029_candidate(kind, host, dev, vid, ct, route, revision):
+    req = _p1029_make_request(kind, host, dev, vid, ct, route, revision)
+    started = time.time()
+    sess = _v51_http()
+    try:
+        if req["method"] == "GET":
+            r = sess.get(req["url"], headers=req["headers"], timeout=6)
+        else:
+            r = sess.post(req["url"], headers=req["headers"], data=req["body"], timeout=6)
+    except Exception as exc:
+        raise _P1029Error("NETWORK", status=0)
+    if r.status_code != 200:
+        raise _P1029Error("HTTP_%s" % r.status_code, status=int(r.status_code))
+    if not r.content:
+        raise _P1029Error("EMPTY_RESPONSE", status=200)
+    try:
+        payload = r.json()
+    except Exception:
+        raise _P1029Error("INVALID_RESPONSE", status=200)
+    if not isinstance(payload, dict):
+        raise _P1029Error("INVALID_RESPONSE", status=200)
+    try:
+        code = int(payload.get("code", payload.get("Code", 0)))
+    except Exception:
+        code = -1
+    if code != 0:
+        raise _P1029Error("BUSINESS_REJECTED", status=200, business_code=code)
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise _P1029Error("MISSING_MODEL", status=200)
+    entries = None
+    for cand in (data.get(str(ct)), data.get("video_model_data"), data):
+        if isinstance(cand, dict) and str(vid) in cand:
+            entries = cand
+            break
+    if entries is None:
+        if isinstance(data.get(str(vid)), dict):
+            entries = data
+        else:
+            raise _P1029Error("MISSING_MODEL", status=200)
+    model, siblings = _p1029_extract(entries, str(vid))
+    if not model:
+        raise _P1029Error("MISSING_MODEL", status=200)
+    return {"model": model, "siblings": siblings, "elapsed": max(0.001, time.time() - started),
+            "kind": kind, "host": host}
+
+
+def _p1029_cache_put(ct, vid, model):
+    cache = _P1029_RACE["cache"]
+    if len(cache) >= 96:
+        for key in list(cache.keys())[:16]:
+            cache.pop(key, None)
+    cache["%s|%s" % (ct, vid)] = (time.time() + 120.0, dict(model))
+
+
+def _p1029_race_model(vid, ct="1004", budget=8.0):
+    """多节点竞速取 video_model：实时读取签名策略包 → 3 波错峰 → 首个有效模型胜出。"""
+    import queue as _queue
+    vid = str(vid or "").split("@")[0].strip()
+    ct = str(ct or "1004")
+    if not vid.isdigit():
+        raise _P1029Error("INVALID_OPTIONS")
+    dev = _v51_dev()
+    if dev.get("reg") != 1 or not dev.get("did"):
+        raise _P1029Error("DEVICE_UNREGISTERED")
+    routes, revision = _p1029_effective_routes()
+    _p1029_sync_revision(revision)
+    cached = _P1029_RACE["cache"].get("%s|%s" % (ct, vid))
+    if cached and cached[0] > time.time():
+        return dict(cached[1])
+    plan = _p1029_plan(routes)
+    if not plan:
+        raise _P1029Error("NO_COMPATIBLE_SOURCE")
+    route_by_id = {r["id"]: r for r in routes}
+    q = _queue.Queue()
+
+    def _worker(idx, kind, host):
+        try:
+            res = _p1029_candidate(kind, host, dev, vid, ct, route_by_id[kind], revision)
+            q.put((idx, True, res))
+        except Exception as exc:
+            q.put((idx, False, exc))
+
+    hedges = (0.0, 0.38, 0.95)
+    t0 = time.time()
+    launched = [0]
+    failed = [0]
+    last_err = [None]
+
+    def _launch(i):
+        kind, host = plan[i]
+        threading.Thread(target=_worker, args=(i, kind, host), daemon=True,
+                         name="hg-race-%d" % i).start()
+        launched[0] = i + 1
+
+    _launch(0)
+    while True:
+        now_t = time.time()
+        wait = 0.2
+        if launched[0] < len(plan):
+            due = t0 + (hedges[launched[0]] if launched[0] < len(hedges)
+                        else hedges[-1] + 0.4 * (launched[0] - len(hedges) + 1))
+            if now_t >= due:
+                _launch(launched[0])
+                continue
+            wait = min(due - now_t, 0.2)
+        if failed[0] >= len(plan) or (now_t - t0) >= budget:
+            break
+        try:
+            idx, ok, res = q.get(timeout=wait)
+        except Exception:
+            continue
+        kind, host = plan[idx]
+        if ok:
+            stats = _P1029_RACE["hosts"].setdefault(
+                res["host"], {"ok": 0, "fails": 0, "consec": 0, "ewma": 0.0, "cool": 0.0})
+            stats["ok"] += 1
+            stats["consec"] = 0
+            stats["cool"] = 0.0
+            stats["ewma"] = (stats["ewma"] * 0.65 + res["elapsed"] * 0.35) if stats["ewma"] else res["elapsed"]
+            _P1029_RACE["last_host"] = res["host"]
+            _P1029_RACE["route_cooldown"].pop(res["kind"], None)
+            if _P1029_RACE.get("winner") == res["kind"]:
+                _P1029_RACE["winner_hits"] = int(_P1029_RACE.get("winner_hits") or 0) + 1
+            else:
+                _P1029_RACE["winner"] = res["kind"]
+                _P1029_RACE["winner_hits"] = 1
+            _p1029_cache_put(ct, vid, res["model"])
+            for svid, smodel in (res.get("siblings") or {}).items():
+                _p1029_cache_put(ct, svid, smodel)
+            _p1029_log("race %s ct=%s ok %s@%s %d tiers %.2fs rev=%d"
+                       % (vid, ct, res["kind"], res["host"].split(".")[0],
+                          len(res["model"].get("video_list") or []), res["elapsed"], revision))
+            return res["model"]
+        failed[0] += 1
+        last_err[0] = res
+        code = getattr(res, "code", "")
+        income = getattr(res, "business_code", 0)
+        status = int(getattr(res, "status", 0) or 0)
+        if code in ("EMPTY_RESPONSE", "MISSING_MODEL", "BUSINESS_REJECTED", "INVALID_RESPONSE"):
+            _P1029_RACE["route_cooldown"][kind] = time.time() + 600.0
+        host_level = (code in ("NETWORK",) or status >= 500 or status == 408 or
+                      (code == "EMPTY_RESPONSE" and kind == "video_tab"))
+        if host_level:
+            st = _P1029_RACE["hosts"].setdefault(
+                host, {"ok": 0, "fails": 0, "consec": 0, "ewma": 0.0, "cool": 0.0})
+            st["fails"] += 1
+            st["consec"] += 1
+            backoff = min(60.0, 15.0 * (2 ** min(3, max(0, st["consec"] - 1))))
+            st["cool"] = time.time() + backoff
+            if _P1029_RACE.get("last_host") == host:
+                _P1029_RACE["last_host"] = ""
+        if launched[0] < len(plan):
+            _launch(launched[0])
+    if isinstance(last_err[0], Exception):
+        raise last_err[0]
+    raise _P1029Error("EMPTY_RESPONSE", status=200)
+
+
+def _p1029_reset():
+    with _P1029_LOCK:
+        _P1029_RACE.update({"revision": -1, "route_cooldown": {}, "cache": {}, "winner": "",
+                            "winner_hits": 0, "hosts": {}, "last_host": ""})
+
+# ===== 官方 App 动态策略 + 多节点竞速 结束 =====
 KDF_SALT = bytes.fromhex(
     "4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524"
     "f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58"
@@ -6131,6 +7132,19 @@ def _video_model(video_id: str, config: Mapping[str, Any], video_url: str | None
     # 2026-11-16: v0.16.5 MedusaV5 真签名（medusa 字段6=license 修复，真网 6/6 成功）。
     # 置于老签名之前作为主力——老链路 (_core_sixgod) 恒回试看/空体；V5 失败才回落老逻辑。
     # ===== V51-CALL-MARK =====
+    # 2026-12-24: hongguo-drama 10.2.9 官方 App 动态策略 + 多节点竞速（含 1080P 全档位）。
+    try:
+        _race_ct = str(int(ct_hint)) if int(ct_hint or 0) > 0 else "1004"
+        _race_model = _p1029_race_model(video_id, _race_ct)
+        if _race_model:
+            return _race_model
+    except Exception as _race_err:
+        if getattr(_race_err, "code", "") == "NO_COMPATIBLE_SOURCE":
+            raise HongguoPluginError("官方 App 动态策略已关闭全部取源入口(NO_COMPATIBLE_SOURCE)")
+        try:
+            _hgv5_log("1029 race fail: %s -> v51 preload" % str(_race_err)[:70])
+        except Exception:
+            pass
     # 2026-12-12: v0.16.36 对齐链路（74732 + video_model/v1/ + field21=369 + flags 全零）。
     try:
         _v51_model = _v51_preload(video_id.split("@")[0].strip())
