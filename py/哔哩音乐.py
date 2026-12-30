@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """哔哩音乐 —— 无名影视 TVBox py 源。
 
-参考无名影视「潇洒」订阅里 `csp_Bili`（ext = {"n":"哔哩音乐"}）的公开行为重写：
+
   * 首页「哔哩音乐」8 个分类：演唱会筛选 / 粤语 / 热榜 / 抖音神曲 / 经典老歌 / DJ / 网红翻唱 / 韩国女团；
   * 「演唱会超清」带三组筛选：排序 order、分类 tid（151 位歌手/乐队演唱会）、时长 duration；
   * 列表：`api.bilibili.com/x/web-interface/wbi/search/type`（search_type=video，keyword=分类 tid，选分类筛选时追加 tid）；
@@ -37,6 +37,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 TIMEOUT = 10
 PAGE_SIZE = 20
+_SEARCH_TTL = 300
 _TAG_RE = re.compile(r"<[^>]+>")
 
 # B 站 qn 对应的清晰度名称（accept_description 缺失时兜底）
@@ -508,7 +509,7 @@ class _Client(object):
         self.cookie = "; ".join(x for x in items if x)
         self._ensure_buvid()
 
-    def get_json(self, url, params=None, headers=None, timeout=None):
+    def get_json(self, url, params=None, headers=None, timeout=None, refresh_on_block=True):
         if not url.startswith("http"):
             url = API + url
         last = {"code": -1, "message": "request failed"}
@@ -516,10 +517,12 @@ class _Client(object):
             try:
                 r = self.sess.get(url, params=params, headers=self._headers(headers),
                                   timeout=timeout or TIMEOUT)
-                if r.status_code in (412, 403) and attempt == 0:
-                    self._refresh_buvid()
-                    time.sleep(0.3)
-                    continue
+                if r.status_code in (412, 403):
+                    if refresh_on_block and attempt == 0:
+                        self._refresh_buvid()
+                        time.sleep(0.3)
+                        continue
+                    return {"code": -int(r.status_code), "message": "http %s" % r.status_code}
                 try:
                     return r.json()
                 except Exception:
@@ -651,53 +654,98 @@ class Spider(_BaseSpider):
         keyword = str(keyword or "").strip()
         if not keyword:
             return {"list": [], "page": page, "pagecount": 1, "limit": PAGE_SIZE, "total": 0}
+        order = order or "totalrank"
+        duration = str(duration or "0").strip() or "0"
+        try:
+            page = max(1, int(page or 1))
+        except Exception:
+            page = 1
+        ck = (keyword, order, duration, page)
+        cache = getattr(self, "_search_cache", None)
+        if cache is None:
+            cache = self._search_cache = {}
+        hit = cache.get(ck)
+        if hit and time.time() - hit[0] < _SEARCH_TTL:
+            return hit[1]
         key = self._mixin_key()
         base = {
             "search_type": "video",
             "keyword": keyword,
-            "order": order or "totalrank",
-            "duration": str(duration or "0"),
-            "page": int(page or 1),
+            "order": order,
+            "duration": duration,
+            "page": page,
             "web_location": "1430654",
         }
         j = {}
         data = {}
-        # B 站搜索偶发 code=0 但 result 为空（同一秒内重复查询常见），换 qv_id/wts 重试；
-        # 正规 WBI 签名优先，仍为空再退回与 jar 同款的随机 qv_id / w_rid 直查。
-        attempts = ([("wbi", 3), ("rand", 2)] if key else [("rand", 4)])
-        for mode, times in attempts:
-            for i in range(times):
-                try:
-                    params = dict(base)
+        # 2026-12 起 B 站搜索接口对匿名请求有较高概率触发风控：
+        #   wbi 接口 -> HTTP 200 但 code=0 且 data 里只有 v_voucher（没有 result）
+        #   老接口 /x/web-interface/search/type -> HTTP 412 request was banned
+        # 风控按单次请求随机生效（紧接着重试常常就能过），所以每轮都换新的 qv_id/wts，
+        # 交替尝试 wbi 签名 / jar 同款随机 qv_id+w_rid / 老接口，直到拿到 result。
+        modes = ["wbi", "rand", "plain"] if key else ["rand", "plain"]
+        deadline = time.time() + 6.0
+        tries = 0
+        while time.time() < deadline and tries < 12:
+            mode = modes[tries % len(modes)]
+            tries += 1
+            try:
+                params = dict(base)
+                if mode == "plain":
+                    url = API + "/x/web-interface/search/type"
+                else:
+                    url = API + "/x/web-interface/wbi/search/type"
                     if mode == "wbi":
                         params = _wbi_sign(params, key)
                     else:
                         params["w_rid"] = _rand32()
                     params["qv_id"] = _rand32()
-                    jj = self._c().get_json(API + "/x/web-interface/wbi/search/type", params=params)
-                except Exception:
-                    jj = {}
-                if isinstance(jj, dict):
-                    if jj.get("code") == 0:
-                        dd = jj.get("data") or {}
-                        if dd.get("result"):
-                            j, data = jj, dd
-                            break
-                        if not j:
-                            j, data = jj, dd
-                    elif not j:
-                        j = jj
-                if i + 1 < times:
-                    time.sleep(0.15)
-            if data.get("result"):
-                break
+                jj = self._c().get_json(url, params=params, refresh_on_block=False)
+            except Exception:
+                jj = {}
+            if isinstance(jj, dict):
+                dd = (jj.get("data") or {}) if jj.get("code") == 0 else {}
+                if dd.get("result"):
+                    j, data = jj, dd
+                    break
+                if not j:
+                    j, data = jj, dd
+            time.sleep(0.1)
         items = data.get("result") or []
+        if not items:
+            # 兜底 1：搜索综合接口 all/v2 的 video 分组（同样受风控，多试几次）
+            for _ in range(3):
+                try:
+                    pa = {"keyword": keyword, "page": page, "web_location": "1430654"}
+                    if key:
+                        pa = _wbi_sign(pa, key)
+                    pa["qv_id"] = _rand32()
+                    ja = self._c().get_json(API + "/x/web-interface/wbi/search/all/v2",
+                                            params=pa, refresh_on_block=False)
+                    da = ja.get("data") or {}
+                    for g in (da.get("result") or []):
+                        if isinstance(g, dict) and g.get("result_type") == "video":
+                            vids = [x for x in (g.get("data") or []) if isinstance(x, dict)]
+                            if vids:
+                                data = {"result": vids, "numResults": da.get("numResults"),
+                                        "numPages": da.get("numPages")}
+                            break
+                    items = data.get("result") or []
+                except Exception:
+                    pass
+                if items:
+                    break
+                time.sleep(0.15)
+        html_total = 0
+        if not items and page == 1:
+            # 兜底 2：搜索页 SSR 首屏卡片（不走搜索接口，基本不被风控拦；只有第 1 页约 42 条）
+            items, html_total = self._search_html(keyword, order, duration)
         out = []
         for it in items:
             if not isinstance(it, dict):
                 continue
-            aid = str(it.get("aid") or it.get("id") or "").strip()
-            if not aid.isdigit():
+            aid = str(it.get("aid") or it.get("id") or it.get("bvid") or "").strip()
+            if not (aid.isdigit() or aid.lower().startswith("bv")):
                 continue
             title = _clean(it.get("title")) or ("av" + aid)
             pic = _fix_pic(it.get("pic") or it.get("cover") or it.get("user_cover"))
@@ -723,10 +771,58 @@ class Spider(_BaseSpider):
             pages = int(data.get("numPages") or 0)
         except Exception:
             pages = 0
+        if html_total:
+            total, pages = html_total, max(1, (html_total + PAGE_SIZE - 1) // PAGE_SIZE)
         if pages <= 0:
-            pages = max(int(page or 1), (total + PAGE_SIZE - 1) // PAGE_SIZE if total else int(page or 1))
-        return {"list": out, "page": int(page or 1), "pagecount": pages,
-                "limit": PAGE_SIZE, "total": total}
+            pages = max(page, (total + PAGE_SIZE - 1) // PAGE_SIZE if total else page)
+        result = {"list": out, "page": page, "pagecount": pages,
+                  "limit": PAGE_SIZE, "total": total}
+        if out:
+            cache[ck] = (time.time(), result)
+            if len(cache) > 200:
+                for kk, _ in sorted(cache.items(), key=lambda kv: kv[1][0])[:50]:
+                    cache.pop(kk, None)
+        return result
+
+    def _search_html(self, keyword, order, duration):
+        """抓 search.bilibili.com 首屏 SSR 卡片（仅第 1 页，约 42 条）。
+        返回 (items, total)；item 字段与接口 result 兼容（只有 bvid/标题/封面/时长/UP主）。"""
+        try:
+            params = {"keyword": keyword}
+            if order and order != "totalrank":
+                params["order"] = order
+            if duration and str(duration) != "0":
+                params["duration"] = str(duration)
+            r = self._c().sess.get(
+                "https://search.bilibili.com/all", params=params,
+                headers=self._c()._headers({"Accept": "text/html,application/xhtml+xml"}),
+                timeout=TIMEOUT)
+            if r.status_code != 200 or "bili-video-card" not in r.text:
+                return [], 0
+            text = r.text
+            starts = [mt.start() for mt in re.finditer(r'<div class="bili-video-card"', text)]
+            cards = []
+            for i, st in enumerate(starts):
+                seg = text[st:(starts[i + 1] if i + 1 < len(starts) else st + 6000)]
+                mb = re.search(r'//www\.bilibili\.com/video/(BV[0-9A-Za-z]{10})', seg)
+                if not mb:
+                    continue
+                mt = re.search(r'<h3[^>]*title="([^"]*)"', seg)
+                mi = re.search(r'<img src="(//[^"]+)"', seg)
+                md = re.search(r'bili-video-card__stats__duration[^>]*>([^<]+)<', seg)
+                ma = re.search(r'bili-video-card__info--author[^>]*>([^<]+)<', seg)
+                cards.append({
+                    "bvid": mb.group(1),
+                    "title": _clean(mt.group(1)) if mt else "",
+                    "pic": (mi.group(1).split("@")[0] if mi else ""),
+                    "duration": (md.group(1).strip() if md else ""),
+                    "author": _clean(ma.group(1)) if ma else "",
+                })
+            if not cards:
+                return [], 0
+            return cards[:PAGE_SIZE], len(cards)
+        except Exception:
+            return [], 0
 
     def categoryContent(self, tid, pg, filter, extend):
         tid = str(tid or "").strip()
