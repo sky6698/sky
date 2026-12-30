@@ -699,18 +699,18 @@ class Spider(_Spider):
             vod['type_name'] = _txt(fields.get(13))
             intro = re.sub(r'<[^>]+>', '', _txt(fields.get(6))).strip()
             vod['vod_content'] = intro or _txt(fields.get(7))
-            vod['vod_play_from'], vod['vod_play_url'] = self._play(vids)
+            vod['vod_play_from'], vod['vod_play_url'] = self._play(vids, vid)
             if not vod['vod_play_from']:
                 return {'list': [self._detail_v3(vid)]}
         except Exception:
             return {'list': [self._detail_v3(vid)]}
         return {'list': [vod]}
 
-    def _play(self, vids):
-        """组装播放列表。长剧(单来源≥100集)只保留覆盖最全的一条线路,
-        避免 档位×集数 撑爆 play_url 导致 TVBox 壳解析卡顿(凡人修仙传 13×200=35万字符)。"""
+    def _play(self, vids, vid=''):
+        """组装播放列表。长剧(单来源≥100集)保留覆盖最全的 2 条线路,
+        避免 档位×集数 撑爆 play_url 导致 TVBox 壳解析卡顿(凡人修仙传 13×200=35万字符);
+        保留 2 条是为了线路解析失败时还有备用, 同时 pid 里带 vid/ep 供 playerContent 自动换线。"""
         lines, order = [], {}
-        rows = []
         for raw in vids:
             f = {}
             for fn, wt, v in _pb(raw):
@@ -722,26 +722,30 @@ class Spider(_Spider):
             src = f.get(9) or ''
             name = f.get(10) or src or '橘汁'
             title = f.get(2) or f.get(3) or ('第%s集' % _txt(f.get(1)))
+            ep = _txt(f.get(2)) or _txt(f.get(1)) or title
             if _MEDIA_RE.match(path):
                 url = path
             else:
+                obj = {'vodPlayFrom': src, 'playUrl': path}
+                if vid:
+                    obj['vid'] = str(vid)
+                if ep:
+                    obj['ep'] = ep
                 url = base64.b64encode(json.dumps(
-                    {'vodPlayFrom': src, 'playUrl': path},
-                    separators=(',', ':')).encode()).decode()
-            rows.append((name, title, url))
+                    obj, separators=(',', ':')).encode()).decode()
             if name not in order:
                 order[name] = []
                 lines.append(name)
             order[name].append('%s$%s' % (title, url))
-        # 长剧收敛: 单线路集数>=100 时只出覆盖最全的一条(优先4K/蓝光关键词)
+        # 长剧收敛: 单线路集数>=100 时只出覆盖最全的 2 条(优先4K/蓝光关键词)
         if lines and max(len(order[n]) for n in lines) >= 100:
             def score(n):
                 eps = len(order[n])
                 bonus = 2 if ('4K' in n or '蓝光' in n) else 0
                 return (eps, bonus)
-            best = max(lines, key=score)
-            lines = [best]
-            order = {best: order[best]}
+            ranked = sorted(lines, key=score, reverse=True)
+            lines = ranked[:2]
+            order = {n: order[n] for n in lines}
         return ('$$$'.join(lines),
                 '$$$'.join('#'.join(order[n]) for n in lines))
 
@@ -799,6 +803,78 @@ class Spider(_Spider):
         return {'list': out}
 
     # ------------------------------------------------------------ 播放
+    @staticmethod
+    def _is_real_url(u):
+        u = str(u or '').strip()
+        return u.startswith('http://') or u.startswith('https://')
+
+    def _resolve_real(self, src, path, tries=3):
+        """调 videoUsableUrl 解析真实地址。上游偶发只把入参 path 原样返回(未解析成功)
+        或网络抖动，这里重试并校验必须是 http(s) 且非 **** 占位。返回 (url, header)。"""
+        header = {}
+        for i in range(max(1, tries)):
+            try:
+                code, msg, data = self._proto('/api/proto/v5/videoUsableUrl',
+                                              {'vodPlayFrom': src, 'playUrl': path})
+                if code == 200 and data:
+                    real = ''
+                    hdr = {}
+                    for fn, wt, v in _pb(data):
+                        if fn == 1 and wt == 2:
+                            real = _txt(v)
+                        elif fn == 6 and wt == 2:
+                            kv = {}
+                            for a, b, c in _pb(v):
+                                if a in (1, 2) and b == 2:
+                                    kv[a] = _txt(c)
+                            if 1 in kv and 2 in kv:
+                                hdr[kv[1]] = kv[2]
+                    if self._is_real_url(real) and '****' not in real:
+                        return real, hdr
+            except Exception:
+                pass
+            if i + 1 < max(1, tries):
+                time.sleep(0.25 * (i + 1))
+        return '', header
+
+    def _fallback_episode(self, vid, ep, skip_src=''):
+        """当前线路解析失败时，按同一集号从 getDetail 里换其它线路重试(最多 6 条)。"""
+        try:
+            code, msg, data = self._proto('/api/proto/v5/drama/getDetail', {'id': str(vid)})
+        except Exception:
+            return ''
+        if code != 200 or not data:
+            return ''
+        tried = 0
+        seen = set()
+        try:
+            rows = []
+            for fn, wt, v in _pb(data):
+                if fn == 29 and wt == 2:
+                    f = {}
+                    for a, b, c in _pb(v):
+                        if b == 2:
+                            f[a] = _txt(c)
+                    rows.append(f)
+            for f in rows:
+                src = f.get(9) or ''
+                path = f.get(4) or ''
+                want = _txt(f.get(2)) or _txt(f.get(1)) or _txt(f.get(3))
+                if not path or not src or src in seen or src == skip_src or src == 'zy1080_01':
+                    continue
+                if str(want).strip() != str(ep).strip():
+                    continue
+                seen.add(src)
+                real, hdr = self._resolve_real(src, path, tries=1)
+                tried += 1
+                if real:
+                    return {'url': real, 'header': hdr}
+                if tried >= 6:
+                    break
+        except Exception:
+            pass
+        return ''
+
     def playerContent(self, flag, pid, vipFlags):
         url = pid or ''
         header = {}
@@ -806,26 +882,25 @@ class Spider(_Spider):
             return {'parse': 0, 'playUrl': '', 'url': url, 'header': header}
         try:
             obj = json.loads(base64.b64decode(url).decode('utf-8'))
+        except Exception:
+            return {'parse': 1, 'playUrl': '', 'url': url, 'header': header}
+        try:
             src = obj.get('vodPlayFrom') or flag or ''
             path = obj.get('playUrl') or ''
-            code, msg, data = self._proto('/api/proto/v5/videoUsableUrl',
-                                          {'vodPlayFrom': src, 'playUrl': path})
-            if code == 200 and data:
-                real = ''
-                for fn, wt, v in _pb(data):
-                    if fn == 1 and wt == 2:
-                        real = _txt(v)
-                    elif fn == 6 and wt == 2:
-                        kv = {}
-                        for a, b, c in _pb(v):
-                            if a in (1, 2) and b == 2:
-                                kv[a] = _txt(c)
-                        if 1 in kv and 2 in kv:
-                            header[kv[1]] = kv[2]
-                if real:
-                    return {'parse': 0, 'playUrl': '', 'url': real, 'header': header}
-            if path.startswith('http'):
+            real, header = self._resolve_real(src, path, tries=3)
+            if real:
+                return {'parse': 0, 'playUrl': '', 'url': real, 'header': header}
+            # 仍未解析：同集自动换其它线路
+            vid = str(obj.get('vid') or '')
+            ep = str(obj.get('ep') or '')
+            if vid and ep:
+                alt = self._fallback_episode(vid, ep, skip_src=src)
+                if isinstance(alt, dict) and alt.get('url'):
+                    return {'parse': 0, 'playUrl': '', 'url': alt['url'],
+                            'header': alt.get('header') or {}}
+            if self._is_real_url(path):
                 return {'parse': 0, 'playUrl': '', 'url': path, 'header': header}
         except Exception:
             pass
-        return {'parse': 1, 'playUrl': '', 'url': url, 'header': header}
+        return {'parse': 0, 'playUrl': '', 'url': '', 'header': header,
+                'message': '橘汁解析失败(未取到有效地址)'}
