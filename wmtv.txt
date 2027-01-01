@@ -121,11 +121,11 @@ CCTV-9,webview://https://tv.cctv.com/live/cctvjilu/
 河南法治,webview://https://static.hntv.tv/total/television/?id=147&u-link=1
 河南电视剧,webview://https://static.hntv.tv/total/television/?id=148&u-link=1
 河南新闻,webview://https://static.hntv.tv/total/television/?id=149&u-link=1
-河南公共,webview://https://static.hntv.tv/total/television/?id=150&u-link=1
+河南公共,webview://https://static.hntv.tv/total/television/?id=151&u-link=1
 河南乡村,webview://https://static.hntv.tv/total/television/?id=152&u-link=1
-河南梨园,webview://https://static.hntv.tv/total/television/?id=153&u-link=1
-河南文物宝库,webview://https://static.hntv.tv/total/television/?id=154&u-link=1
-河南武术,webview://https://static.hntv.tv/total/television/?id=152&u-link=1
+河南梨园,webview://https://static.hntv.tv/total/television/?id=154&u-link=1
+河南文物宝库,webview://https://static.hntv.tv/total/television/?id=155&u-link=1
+河南武术,webview://https://static.hntv.tv/total/television/?id=156&u-link=1
 
 
 
