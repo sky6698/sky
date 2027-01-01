@@ -1,280 +1,102 @@
-#EXTM3U
-#EXTINF:-1 tvg-id="CCTV1" group-title="央视频道",CCTV-1 综合
-parse=1
-https://yangshipin.cn/tv/home?pid=600001859
-#EXTINF:-1 tvg-id="CCTV1" group-title="央视频道",CCTV-1 综合
-parse=0
-https://ldncctvwbcdcnc.v.wscdns.com/ldncctvwbcd/cdrmldcctv1_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV2" group-title="央视频道",CCTV-2 财经
-parse=1
-https://yangshipin.cn/tv/home?pid=600001800
-#EXTINF:-1 tvg-id="CCTV2" group-title="央视频道",CCTV-2 财经
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv2_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV3" group-title="央视频道",CCTV-3 综艺
-parse=1
-https://yangshipin.cn/tv/home?pid=600001801
-#EXTINF:-1 tvg-id="CCTV3" group-title="央视频道",CCTV-3 综艺
-parse=0
-https://ldocctvwbcdks.v.kcdnvip.com/ldocctvwbcd/cdrmldcctv3_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV4" group-title="央视频道",CCTV-4 中文国际（亚）
-parse=1
-https://yangshipin.cn/tv/home?pid=600001814
-#EXTINF:-1 tvg-id="CCTV4" group-title="央视频道",CCTV-4 中文国际（亚）
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv4_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV5" group-title="央视频道",CCTV-5 体育
-parse=1
-https://yangshipin.cn/tv/home?pid=600001818
-#EXTINF:-1 tvg-id="CCTV5" group-title="央视频道",CCTV-5 体育
-parse=0
-https://ldcctvwbcdks.v.kcdnvip.com/ldcctvwbcd/cdrmldcctv5_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV5+" group-title="央视频道",CCTV-5+ 体育赛事
-parse=1
-https://yangshipin.cn/tv/home?pid=600001817
-#EXTINF:-1 tvg-id="CCTV5+" group-title="央视频道",CCTV-5+ 体育赛事
-parse=0
-https://ldcctvwbcdtxy.liveplay.myqcloud.com/ldcctvwbcd/cdrmldcctv5plus_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV6" group-title="央视频道",CCTV-6 电影
-parse=1
-https://yangshipin.cn/tv/home?pid=600108442
-#EXTINF:-1 tvg-id="CCTV6" group-title="央视频道",CCTV-6 电影
-parse=0
-https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv6_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV7" group-title="央视频道",CCTV-7 国防军事
-parse=1
-https://yangshipin.cn/tv/home?pid=600004092
-#EXTINF:-1 tvg-id="CCTV7" group-title="央视频道",CCTV-7 国防军事
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv7_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV8" group-title="央视频道",CCTV-8 电视剧
-parse=1
-https://yangshipin.cn/tv/home?pid=600001803
-#EXTINF:-1 tvg-id="CCTV8" group-title="央视频道",CCTV-8 电视剧
-parse=0
-https://ldocctvwbcdks.v.kcdnvip.com/ldocctvwbcd/cdrmldcctv8_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV9" group-title="央视频道",CCTV-9 纪录
-parse=1
-https://yangshipin.cn/tv/home?pid=600004078
-#EXTINF:-1 tvg-id="CCTV9" group-title="央视频道",CCTV-9 纪录
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctvjilu_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV10" group-title="央视频道",CCTV-10 科教
-parse=1
-https://yangshipin.cn/tv/home?pid=600001805
-#EXTINF:-1 tvg-id="CCTV10" group-title="央视频道",CCTV-10 科教
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv10_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV11" group-title="央视频道",CCTV-11 戏曲
-parse=1
-https://yangshipin.cn/tv/home?pid=600001806
-#EXTINF:-1 tvg-id="CCTV11" group-title="央视频道",CCTV-11 戏曲
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv11_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV12" group-title="央视频道",CCTV-12 社会与法
-parse=1
-https://yangshipin.cn/tv/home?pid=600001807
-#EXTINF:-1 tvg-id="CCTV12" group-title="央视频道",CCTV-12 社会与法
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv12_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV13" group-title="央视频道",CCTV-13 新闻
-parse=1
-https://yangshipin.cn/tv/home?pid=600001811
-#EXTINF:-1 tvg-id="CCTV13" group-title="央视频道",CCTV-13 新闻
-parse=0
-https://ldncctvwbcdbd.a.bdydns.com/ldncctvwbcd/cdrmldcctv13_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV14" group-title="央视频道",CCTV-14 少儿
-parse=1
-https://yangshipin.cn/tv/home?pid=600001809
-#EXTINF:-1 tvg-id="CCTV14" group-title="央视频道",CCTV-14 少儿
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctvchild_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV15" group-title="央视频道",CCTV-15 音乐
-parse=1
-https://yangshipin.cn/tv/home?pid=600001815
-#EXTINF:-1 tvg-id="CCTV15" group-title="央视频道",CCTV-15 音乐
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv15_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV16" group-title="央视频道",CCTV-16 奥林匹克
-parse=1
-https://yangshipin.cn/tv/home?pid=600098637
-#EXTINF:-1 tvg-id="CCTV16" group-title="央视频道",CCTV-16 奥林匹克
-parse=0
-https://ldcctvwbcdks.v.kcdnvip.com/ldcctvwbcd/cdrmldcctv16_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV17" group-title="央视频道",CCTV-17 农业农村
-parse=1
-https://yangshipin.cn/tv/home?pid=600001810
-#EXTINF:-1 tvg-id="CCTV17" group-title="央视频道",CCTV-17 农业农村
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv17_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV4E" group-title="央视频道",CCTV-4 中文国际（欧）
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctveurope_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 tvg-id="CCTV4A" group-title="央视频道",CCTV-4 中文国际（美）
-parse=0
-https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctvamerica_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 group-title="央视频道",CCTV16（4K）
-parse=1
-https://yangshipin.cn/tv/home?pid=600099502
-#EXTINF:-1 group-title="央视频道",CCTV4K
-parse=1
-https://yangshipin.cn/tv/home?pid=600002264
-#EXTINF:-1 group-title="央视频道",CCTV8K
-parse=1
-https://yangshipin.cn/tv/home?pid=600156816
-#EXTINF:-1 group-title="央视频道",CGTN
-parse=1
-https://yangshipin.cn/tv/home?pid=600014550
-#EXTINF:-1 group-title="央视频道",CGTN法语频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600084704
-#EXTINF:-1 group-title="央视频道",CGTN俄语频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600084758
-#EXTINF:-1 group-title="央视频道",CGTN阿拉伯语频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600084782
-#EXTINF:-1 group-title="央视频道",CGTN西班牙语频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600084744
-#EXTINF:-1 group-title="央视频道",CGTN外语纪录频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600084781
-#EXTINF:-1 group-title="央视频道",CCTV风云剧场频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600099658
-#EXTINF:-1 group-title="央视频道",CCTV第一剧场频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600099655
-#EXTINF:-1 group-title="央视频道",CCTV怀旧剧场频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600099620
-#EXTINF:-1 group-title="卫视频道",北京卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002309
-#EXTINF:-1 group-title="卫视频道",江苏卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002521
-#EXTINF:-1 group-title="卫视频道",东方卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002483
-#EXTINF:-1 group-title="卫视频道",浙江卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002520
-#EXTINF:-1 group-title="卫视频道",湖南卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002475
-#EXTINF:-1 group-title="卫视频道",湖北卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002508
-#EXTINF:-1 group-title="卫视频道",广东卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002485
-#EXTINF:-1 group-title="卫视频道",广西卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002509
-#EXTINF:-1 group-title="卫视频道",黑龙江卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002498
-#EXTINF:-1 group-title="卫视频道",海南卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002506
-#EXTINF:-1 group-title="卫视频道",重庆卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002531
-#EXTINF:-1 group-title="卫视频道",深圳卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002481
-#EXTINF:-1 group-title="卫视频道",四川卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002516
-#EXTINF:-1 group-title="卫视频道",河南卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002525
-#EXTINF:-1 group-title="卫视频道",福建东南卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002484
-#EXTINF:-1 group-title="卫视频道",贵州卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002490
-#EXTINF:-1 group-title="卫视频道",江西卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002503
-#EXTINF:-1 group-title="卫视频道",辽宁卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002505
-#EXTINF:-1 group-title="卫视频道",安徽卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002532
-#EXTINF:-1 group-title="卫视频道",河北卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002493
-#EXTINF:-1 group-title="卫视频道",山东卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600002513
-#EXTINF:-1 group-title="卫视频道",天津卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600152137
-#EXTINF:-1 group-title="卫视频道",吉林卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190405
-#EXTINF:-1 group-title="卫视频道",陕西卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190400
-#EXTINF:-1 group-title="卫视频道",甘肃卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190408
-#EXTINF:-1 group-title="卫视频道",宁夏卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190737
-#EXTINF:-1 group-title="卫视频道",内蒙古卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190401
-#EXTINF:-1 group-title="卫视频道",云南卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190402
-#EXTINF:-1 group-title="卫视频道",山西卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190407
-#EXTINF:-1 group-title="卫视频道",青海卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190406
-#EXTINF:-1 group-title="卫视频道",西藏卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600190403
-#EXTINF:-1 group-title="卫视频道",中国教育电视台1频道
-parse=1
-https://yangshipin.cn/tv/home?pid=600171827
-#EXTINF:-1 group-title="卫视频道",新疆卫视
-parse=1
-https://yangshipin.cn/tv/home?pid=600152138
-#EXTINF:-1 group-title="4K频道",上海卫视4k
-parse=0
-https://bp-resource-dfl.bestv.cn/148/3/video.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 group-title="4K频道",江苏卫视4K
-parse=1
-https://live.jstv.com/?channelId=676
-#EXTINF:-1 group-title="4K频道",苏州卫视4K
-parse=0
-https://live-auth.51kandianshi.com/szgd/csztv4k_4k.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 group-title="4K频道",苏州卫视4K
-parse=0
-http://tylive.kan0512.com/norecord/csztv4k_4k.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 group-title="4K频道",浙江卫视4K
-parse=0
-http://ali-xwl.cztv.com/live/channel4k2160p.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 group-title="4K频道",湖南卫视4k
-parse=0
-http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/dWlwPTEyNy4wLjAuMSZ1aWQ9cWluZy1jbXMmbm5fdGltZXpvbmU9OCZjZG5leF9pZD1hbF9obHNfbGR2dCZ1dWlkPTliODY4NmU5ZTM2YzYwMmMmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 group-title="4K频道",广东卫视4K
-parse=1
-https://www.gdtv.cn/tvChannelDetail/16
-#EXTINF:-1 group-title="4K频道",深圳卫视4K
-parse=0
-http://livepull-tcyzb.sztv.com.cn/4KBack.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-#EXTINF:-1 group-title="4K频道",深圳卫视4K
-parse=1
-https://www.sztv.com.cn/dianshi.shtml?id=24725
-#EXTINF:-1 group-title="央视频道",CCTV-9 纪录
-parse=1
-webview://https://tv.cctv.com/live/cctvjilu/
+央视频道,#genre#
+CCTV-1,https://yangshipin.cn/tv/home?pid=600001859
+CCTV-2,https://yangshipin.cn/tv/home?pid=600001800
+CCTV-9,https://yangshipin.cn/tv/home?pid=600004078
+CCTV-3,https://yangshipin.cn/tv/home?pid=600001801
+CCTV-4,https://yangshipin.cn/tv/home?pid=600001814
+CCTV-5,https://yangshipin.cn/tv/home?pid=600001818
+CCTV-5+,https://yangshipin.cn/tv/home?pid=600001817
+CCTV-6,https://yangshipin.cn/tv/home?pid=600108442
+CCTV-7,https://yangshipin.cn/tv/home?pid=600004092
+CCTV-8,https://yangshipin.cn/tv/home?pid=600001803
+CCTV-10,https://yangshipin.cn/tv/home?pid=600001805
+CCTV-11,https://yangshipin.cn/tv/home?pid=600001806
+CCTV-12,https://yangshipin.cn/tv/home?pid=600001807
+CCTV-13,https://yangshipin.cn/tv/home?pid=600001811
+CCTV-14,https://yangshipin.cn/tv/home?pid=600001809
+CCTV-15,https://yangshipin.cn/tv/home?pid=600001815
+CCTV-16,https://yangshipin.cn/tv/home?pid=600098637
+CCTV-17,https://yangshipin.cn/tv/home?pid=600001810
+CCTV16（4K）,https://yangshipin.cn/tv/home?pid=600099502
+CCTV4K,https://yangshipin.cn/tv/home?pid=600002264
+CCTV8K,https://yangshipin.cn/tv/home?pid=600156816
+CGTN,https://yangshipin.cn/tv/home?pid=600014550
+CGTN法语频道,https://yangshipin.cn/tv/home?pid=600084704
+CGTN俄语频道,https://yangshipin.cn/tv/home?pid=600084758
+CGTN阿拉伯语频道,https://yangshipin.cn/tv/home?pid=600084782
+CGTN西班牙语频道,https://yangshipin.cn/tv/home?pid=600084744
+CGTN外语纪录频道,https://yangshipin.cn/tv/home?pid=600084781
+CCTV风云剧场频道,https://yangshipin.cn/tv/home?pid=600099658
+CCTV第一剧场频道,https://yangshipin.cn/tv/home?pid=600099655
+CCTV怀旧剧场频道,https://yangshipin.cn/tv/home?pid=600099620
+
+CCTV-1,https://ldncctvwbcdcnc.v.wscdns.com/ldncctvwbcd/cdrmldcctv1_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-2,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv2_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-9,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctvjilu_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-3,https://ldocctvwbcdks.v.kcdnvip.com/ldocctvwbcd/cdrmldcctv3_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-4,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv4_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-5,https://ldcctvwbcdks.v.kcdnvip.com/ldcctvwbcd/cdrmldcctv5_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-5+,https://ldcctvwbcdtxy.liveplay.myqcloud.com/ldcctvwbcd/cdrmldcctv5plus_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-6,https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv6_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-7,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv7_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-8,https://ldocctvwbcdks.v.kcdnvip.com/ldocctvwbcd/cdrmldcctv8_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-10,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv10_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-11,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv11_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-12,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv12_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-13,https://ldncctvwbcdbd.a.bdydns.com/ldncctvwbcd/cdrmldcctv13_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-14,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctvchild_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-15,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv15_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-16,https://ldcctvwbcdks.v.kcdnvip.com/ldcctvwbcd/cdrmldcctv16_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-17,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv17_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-4 中文国际（欧）,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctveurope_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+CCTV-4 中文国际（美）,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctvamerica_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+
+CCTV-9,webview://https://tv.cctv.com/live/cctvjilu/
+
+卫视频道,#genre#
+北京卫视,https://yangshipin.cn/tv/home?pid=600002309
+江苏卫视,https://yangshipin.cn/tv/home?pid=600002520
+江苏卫视,https://yangshipin.cn/tv/home?pid=600002521
+河南卫视,https://yangshipin.cn/tv/home?pid=600002525
+东方卫视,https://yangshipin.cn/tv/home?pid=600002483
+浙江卫视,https://yangshipin.cn/tv/home?pid=600002520
+湖南卫视,https://yangshipin.cn/tv/home?pid=600002475
+湖北卫视,https://yangshipin.cn/tv/home?pid=600002508
+广东卫视,https://yangshipin.cn/tv/home?pid=600002485
+广西卫视,https://yangshipin.cn/tv/home?pid=600002509
+黑龙江卫视,https://yangshipin.cn/tv/home?pid=600002498
+海南卫视,https://yangshipin.cn/tv/home?pid=600002506
+重庆卫视,https://yangshipin.cn/tv/home?pid=600002531
+深圳卫视,https://yangshipin.cn/tv/home?pid=600002481
+四川卫视,https://yangshipin.cn/tv/home?pid=600002516
+福建东南卫视,https://yangshipin.cn/tv/home?pid=600002484
+贵州卫视,https://yangshipin.cn/tv/home?pid=600002490
+江西卫视,https://yangshipin.cn/tv/home?pid=600002503
+辽宁卫视,https://yangshipin.cn/tv/home?pid=600002505
+安徽卫视,https://yangshipin.cn/tv/home?pid=600002532
+河北卫视,https://yangshipin.cn/tv/home?pid=600002493
+山东卫视,https://yangshipin.cn/tv/home?pid=600002513
+天津卫视,https://yangshipin.cn/tv/home?pid=600152137
+吉林卫视,https://yangshipin.cn/tv/home?pid=600190405
+陕西卫视,https://yangshipin.cn/tv/home?pid=600190400
+甘肃卫视,https://yangshipin.cn/tv/home?pid=600190408
+宁夏卫视,https://yangshipin.cn/tv/home?pid=600190737
+内蒙古卫视,https://yangshipin.cn/tv/home?pid=600190401
+云南卫视,https://yangshipin.cn/tv/home?pid=600190402
+山西卫视,https://yangshipin.cn/tv/home?pid=600190407
+青海卫视,https://yangshipin.cn/tv/home?pid=600190406
+西藏卫视,https://yangshipin.cn/tv/home?pid=600190403
+中国教育电视台1频道,https://yangshipin.cn/tv/home?pid=600171827
+新疆卫视,https://yangshipin.cn/tv/home?pid=600152138
+
+4K频道,#genre#
+上海卫视,https://bp-resource-dfl.bestv.cn/148/3/video.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+江苏卫视,http://tylive.kan0512.com/norecord/csztv4k_4k.m3u8
+江苏卫视,https://live.jstv.com/?channelId=676
+苏州卫视4K,https://live-auth.51kandianshi.com/szgd/csztv4k_4k.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+苏州卫视4K,http://tylive.kan0512.com/norecord/csztv4k_4k.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+浙江卫视4K,http://ali-xwl.cztv.com/live/channel4k2160p.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+湖南卫视4k,http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/dWlwPTEyNy4wLjAuMSZ1aWQ9cWluZy1jbXMmbm5fdGltZXpvbmU9OCZjZG5leF9pZD1hbF9obHNfbGR2dCZ1dWlkPTliODY4NmU5ZTM2YzYwMmMmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+广东卫视4K,https://www.gdtv.cn/tvChannelDetail/16
+深圳卫视4K,http://livepull-tcyzb.sztv.com.cn/4KBack.m3u8|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+深圳卫视4K,https://www.sztv.com.cn/dianshi.shtml?id=24725
