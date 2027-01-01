@@ -52,7 +52,7 @@ CCTV-16,https://ldcctvwbcdks.v.kcdnvip.com/ldcctvwbcd/cdrmldcctv16_1/index.m3u8?
 CCTV-17,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv17_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
 CCTV-4 中文国际（欧）,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctveurope_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
 CCTV-4 中文国际（美）,https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctvamerica_1/index.m3u8?b=200-4000|User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
-
+中国教育电视台1,https://yangshipin.cn/tv/home?pid=600171827
 CCTV-9,webview://https://tv.cctv.com/live/cctvjilu/
 
 卫视频道,#genre#
@@ -71,7 +71,7 @@ CCTV-9,webview://https://tv.cctv.com/live/cctvjilu/
 重庆卫视,https://yangshipin.cn/tv/home?pid=600002531
 深圳卫视,https://yangshipin.cn/tv/home?pid=600002481
 四川卫视,https://yangshipin.cn/tv/home?pid=600002516
-福建东南卫视,https://yangshipin.cn/tv/home?pid=600002484
+东南卫视,https://yangshipin.cn/tv/home?pid=600002484
 贵州卫视,https://yangshipin.cn/tv/home?pid=600002490
 江西卫视,https://yangshipin.cn/tv/home?pid=600002503
 辽宁卫视,https://yangshipin.cn/tv/home?pid=600002505
@@ -88,7 +88,6 @@ CCTV-9,webview://https://tv.cctv.com/live/cctvjilu/
 山西卫视,https://yangshipin.cn/tv/home?pid=600190407
 青海卫视,https://yangshipin.cn/tv/home?pid=600190406
 西藏卫视,https://yangshipin.cn/tv/home?pid=600190403
-中国教育电视台1频道,https://yangshipin.cn/tv/home?pid=600171827
 新疆卫视,https://yangshipin.cn/tv/home?pid=600152138
 
 4K频道,#genre#
@@ -115,33 +114,34 @@ CCTV-9,webview://https://tv.cctv.com/live/cctvjilu/
 
 河南频道,#genre#
 河南卫视,https://yangshipin.cn/tv/home?pid=600002525
+河南卫视,webview://https://static.hntv.tv/total/television/?id=145&u-link=1
 河南卫视,webview://https://static.hntv.tv/kds/#/
-河南卫视,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=1
-河南新闻,webview://https://static.hntv.tv/total/television/?id=149&u-link=1
-河南都市,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=2
 河南都市,webview://https://www.hntv2.net/index.html#/pages/tv/index
-河南民生,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=3
-河南梨园,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=4
+河南新闻,webview://https://static.hntv.tv/total/television/?id=149&u-link=1
+河南电视剧,webview://https://static.hntv.tv/total/television/?id=148&u-link=1
 河南法治,webview://https://static.hntv.tv/total/television/?id=147&u-link=1
 河南公共,webview://https://static.hntv.tv/total/television/?id=151&u-link=1
 河南乡村,webview://https://static.hntv.tv/total/television/?id=152&u-link=1
-河南乡村,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=5
-河南电视剧,webview://https://static.hntv.tv/total/television/?id=148&u-link=1
+河南曲艺,webview://https://static.hntv.tv/total/television/?id=157&u-link=1
 河南文物宝库,webview://https://static.hntv.tv/total/television/?id=155&u-link=1
 河南武术世界,webview://https://static.hntv.tv/total/television/?id=156&u-link=1
-河南武术世界,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=6
-河南曲艺,webview://https://static.hntv.tv/total/television/?id=157&u-link=1
 河南国学,webview://https://static.hntv.tv/total/television/?id=194&u-link=1
-河南远程党员教育,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=0
-河南卫视,webview://https://static.hntv.tv/total/television/?id=145&u-link=1
-河南都市,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=14
-河南民生,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=15
-河南梨园,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=16
 河南移动戏曲,webview://https://static.hntv.tv/total/television/?id=163&u-link=1
 河南象视界,webview://https://static.hntv.tv/total/television/?id=183&u-link=1
 郑州综合,webview://https://static.hntv.tv/total/television/?id=197&u-link=1
+
+河南卫视,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=1
+河南都市,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=2
+河南民生,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=3
+河南梨园,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=4
+河南乡村,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=5
+河南武术世界,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=6
+河南都市,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=14
+河南民生,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=15
+河南梨园,webview://https://www.hndyjyfw.gov.cn/livePlay.html?u=16
 郑州教育,webview://http://web.chinamcloud.com/yszh32/wz/zb/index.shtml
 南阳综合,webview://https://static.hntv.tv/total/television/?id=223&u-link=1
+方城一套,http://tvpull.dxhmt.cn:9081/tv/11322-1.m3u8?zhend
 开封新闻综合,webview://https://static.hntv.tv/total/television/?id=198&u-link=1
 开封新闻综合,webview://https://app.kftv.net.cn/tv?id=4576506160452924712&bundleID=8694949894473483736&type=1&tvType=1#
 开封文化旅游,webview://https://app.kftv.net.cn/tv?id=1373356224162401385&bundleID=8694949894473483736&type=1&tvType=1#
